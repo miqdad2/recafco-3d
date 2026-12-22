@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="en" class="starting">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RECAFCO in 3D · Mina Abdullah, Kuwait</title><link rel="icon" href="./assets/logo.svg">
+<meta name="application-version" content="24">
+<link rel="preload" href="./generated/equipment.r3d" as="fetch" crossorigin>
+<style>
+@font-face{font-family:Inter;src:url('./assets/inter.woff2') format('woff2');font-weight:100 900;font-display:swap}
+*{box-sizing:border-box}
+:root{--brand-red:#ea262a;--brand-deep:#c91c21;--charcoal:#393939;--line:1px solid #ffffff29;--glass:rgba(32,32,32,.92);--pad:clamp(14px,2.3vw,36px)}
+body{background:var(--charcoal);color:#fff;font:500 14px Inter,Arial,sans-serif;margin:0;overflow:hidden;user-select:none;touch-action:none}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:0 19px;height:46px;border-radius:40px;border:var(--line);background:#232323dc;backdrop-filter:blur(14px);font-weight:650;cursor:pointer;transition:background .18s,transform .18s;white-space:nowrap}
+button:hover{background:var(--charcoal)}button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid white;outline-offset:2px}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}
+[hidden]{display:none!important}body>canvas{display:block;position:fixed;inset:0;z-index:0}#intro,#hud{position:fixed;inset:0;z-index:1;pointer-events:none}
+#intro{
+ 
+ background:radial-gradient(ellipse 48% 46% at 50% 8%,#fffefbfa,#fffefb8c 54%,transparent 91%),
+   linear-gradient(#f8fbff59,transparent 45%,#18171512 55%,#100f0fde);
+ text-align:center
+}
+#intro button:not(#play):not([aria-pressed]){background:rgba(35,35,35,.88);border-color:#ffffff40}
+#intro button:not(#play):not([aria-pressed]):hover{background:var(--charcoal);border-color:#fff9}
+#intro button:focus-visible{outline:3px solid white;outline-offset:3px}
+#intro #play{background:var(--brand-red);color:white;box-shadow:0 6px 19px #49010142}
+#intro #play:hover{background:#ca181c}
+#intro #custom button[aria-pressed=true]{outline-color:var(--brand-red);box-shadow:0 0 0 2px #272727}
+#intro .location{position:absolute;left:var(--pad);top:var(--pad);height:46px;color:var(--charcoal);font-size:clamp(11px,1vw,15px);font-weight:750;letter-spacing:.14em;text-transform:uppercase}
+.location svg{color:var(--brand-red);width:1.42em;height:1.42em;stroke-width:2.2}
+button,input,dialog,.panel,#stick{pointer-events:auto;touch-action:manipulation}
+.row{display:flex;align-items:center;gap:10px}.center{justify-content:center}
+#title{position:absolute;top:4.5%;width:100%;color:var(--charcoal)}
+h1{margin:0}
+#title img{display:block;width:min(34svh,46vw,370px);height:auto;margin:auto}
+#title p{font-size:clamp(14px,min(1.7vw,2.75svh),28px);font-weight:680;letter-spacing:-.026em;margin:1.55svh 0 0;text-shadow:0 1px 8px #fff}
+#begin{position:absolute;bottom:11.5%;width:100%}
+.primary,button.selected{background:var(--brand-red);color:white;border-color:transparent}
+.primary:hover,button.selected:hover{background:var(--brand-deep)}
+#play{height:clamp(58px,8.5vh,82px);width:clamp(186px,16vw,240px);font-size:clamp(24px,2vw,33px);font-weight:780;letter-spacing:-.045em;gap:12px;box-shadow:0 7px 18px #0003}
+#play svg{width:22px;height:22px;fill:currentColor}
+#begin .secondary{margin:14px 0 30px}
+.secondary button{height:44px;font-size:15px;padding:0 20px}
+#custom{gap:26px;font-size:14px;text-shadow:0 1px 5px black}
+#custom .row{gap:8px}#custom b{margin-right:6px;font-weight:600}
+#custom button{height:26px;width:26px;border:2px solid #ffffff85;background:var(--color);padding:0}
+#custom button[aria-pressed=true]{outline:2px solid var(--brand-red);outline-offset:2px;border-color:#fff}
+#custom button:hover{transform:scale(1.13)}
+.corner,.topright,#left,#clock,#dock,#guide,#tip,#stick,#area{position:absolute}
+.corner{bottom:var(--pad)}.left{left:var(--pad)}.right{right:var(--pad)}
+.topright{right:var(--pad);top:var(--pad)}
+.circle{width:46px;padding:0}
+#left{top:var(--pad);left:var(--pad);text-align:center;filter:drop-shadow(0 2px 6px #0004)}
+#mini{padding:0;border:3px solid #fffd;overflow:hidden;width:min(14vw,176px);height:min(14vw,176px);border-radius:100%;display:block;background:#cab99f}
+#radar{width:100%;height:100%;display:block}
+#district{font-size:14px;margin-top:9px;font-weight:720;text-shadow:0 1px 6px #000}
+#clock{left:50%;transform:translateX(-50%);top:var(--pad);text-align:center;text-shadow:0 1px 8px #000a;font-size:13px}
+#now{font-size:24px;font-weight:760;letter-spacing:-.05em;display:block;margin-bottom:4px}
+#hud{background:linear-gradient(#16161666,transparent 19%,transparent 78%,#0003)}
+.panel,#dock,#guide,dialog{background:var(--glass);backdrop-filter:blur(18px);border:var(--line);box-shadow:0 9px 30px #04101a30;border-radius:20px}
+.panel{position:absolute;right:var(--pad);top:calc(var(--pad) + 58px);width:320px;padding:20px;max-height:calc(100dvh - 185px);overflow:auto;touch-action:pan-y;scrollbar-width:thin}
+h3{margin:0;font-size:17px;letter-spacing:-.035em}h4{color:#ddd;margin:18px 0 11px;font-size:12px;letter-spacing:.02em;font-weight:620}
+#searchbox{background:#13131399;border:var(--line);padding:0 12px;border-radius:12px;margin-top:14px;color:#ddd}
+input{min-width:0;max-width:100%;background:none;border:0;outline:0;height:42px;color:white;flex:1}input::placeholder{color:#bbb}
+input[type=range]{accent-color:var(--brand-red);height:19px;cursor:pointer;margin:0;width:100%;touch-action:none}
+#locations{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.panel button,dialog button{font-size:12px;padding:0 12px;height:35px;background:#ffffff0e;font-weight:580}
+.panel button:hover,dialog button:hover{background:#ffffff30}
+.panel button.selected{background:var(--brand-red);font-weight:700}
+hr{border:0;border-top:var(--line);margin:18px 0}
+#weather button,#actions button{flex:1}#weather,#actions{gap:5px}
+#dock,#guide,#tip{bottom:var(--pad);left:50%;transform:translateX(-50%);display:flex;align-items:center;border-radius:42px;padding:6px;gap:2px}
+#dock button,#guide button{background:transparent;border:0;backdrop-filter:none}
+#dock button:hover,#guide button:hover{background:#ffffff24}
+#dock .selected{background:var(--brand-red);color:white}
+#dock .selected:hover{background:var(--brand-deep)}
+#guide{bottom:calc(var(--pad) + 73px);border-radius:17px;min-width:314px;justify-content:space-between}
+#guide strong{display:block;white-space:nowrap}#guide small{color:white;font-size:10px;letter-spacing:.1em}
+#tip{bottom:calc(var(--pad) + 71px);white-space:nowrap;text-shadow:0 1px 6px #000;font-weight:600;font-size:12px}
+#pins button{position:fixed;font-size:12px;height:30px;padding:0 11px;transform:translate(-50%,-100%);margin-top:-25px;border-radius:8px;backdrop-filter:none;background:#242424ef;box-shadow:0 2px 7px #0002}
+#pins button:hover{color:white}
+#pins button:before,#pins button:after{position:absolute;content:'';top:100%;height:23px;width:1px;background:var(--brand-red)}#pins button:after{top:calc(100% + 20px);width:7px;height:7px;border-radius:50%;box-shadow:0 0 0 3px #34240833}
+#stick{bottom:140px;left:25px;border-radius:50%;width:98px;height:98px;background:#0004;border:2px solid #fff7;display:grid;place-items:center;touch-action:none}
+#stick b{width:40px;height:40px;border-radius:50%;background:#fffd;box-shadow:0 2px 5px #0003}
+#zoom{position:absolute;right:var(--pad);bottom:var(--pad)}
+dialog{color:white;padding:24px;max-width:min(92vw,700px);max-height:90vh;touch-action:pan-y;line-height:1.65;background:#242424f7}
+dialog::backdrop{background:#17171795;backdrop-filter:blur(4px)}dialog img{margin:12px 0;width:100%;max-height:60vh;object-fit:contain;display:block}dialog p{max-width:440px;color:#ddd}dialog b{color:white}
+.close{float:right;margin-left:12px}#msg{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:4}
+#msg:empty{display:none}
+@media(max-width:800px){
+ #intro .location{height:39px;font-size:10px;gap:6px;letter-spacing:.09em}
+ #title p{font-size:clamp(12px,3.4vw,18px)}
+ #begin{bottom:17%}#custom{gap:16px;font-size:12px}#custom button{width:21px;height:21px}#custom .row{gap:6px}
+ #mini{width:92px;height:92px}#district{font-size:11px}
+ .topright span,#zoom,#tip{display:none}.topright button{width:39px;height:39px;padding:0}
+ #clock{top:18px;left:45%;font-size:11px}#now{font-size:17px}
+ .panel{top:64px;width:min(335px,94vw);max-height:calc(100dvh - 160px)}
+ #dock button{padding:0 13px;height:42px;font-size:13px}#hud>.corner{bottom:82px}#guide{bottom:90px}#pins button{font-size:10px;padding:0 7px}
+ .corner button,button.corner{height:38px;font-size:12px;padding:0 12px}
+}
+@media(max-height:610px){#title{top:4%}#title p{font-size:clamp(11px,3.2vh,15px)}#begin{bottom:6%}#begin .secondary{margin:6px 0 12px}#play{height:46px;font-size:20px;width:144px}.secondary button{height:35px;font-size:12px}#custom button{height:19px;width:19px}#intro .corner{font-size:0;gap:0}#stick{bottom:88px;left:90px}}
+#stops{display:grid;gap:6px;margin-top:16px}
+#stops button{justify-content:flex-start;min-width:min(325px,73vw);height:42px;border-radius:11px;font-size:14px}
+#stops strong{min-width:21px;color:#bdbdbd}#stops button.checked strong{color:white}
+#stops svg{margin-left:auto;width:15px}progress{accent-color:var(--brand-red);width:100%;height:8px}
+#discovered{margin:12px 0 2px;font-size:13px}
+#score{color:white}
+@media(max-width:800px){#pass{width:auto;padding:0 10px;font-size:12px;gap:5px}#hud .expand{display:none}#guide:not([hidden])~.help{display:none}#clock{left:40%}.topright{gap:6px}#mini{width:78px;height:78px}#district{font-size:10px}}
+@media(max-width:365px){#clock{display:none}#custom .row{gap:4px}#custom b{font-size:10px}#dock button{padding:0 10px}#guide{min-width:90%}}
+@media(min-width:801px) and (max-width:1080px){.topright span{display:none}.topright button{padding:0 14px}}
+#inspection{position:absolute;display:flex;pointer-events:auto;gap:3px;bottom:calc(var(--pad) + 78px);left:50%;transform:translateX(-50%);border-radius:26px;padding:5px;background:#232323e6;border:var(--line);backdrop-filter:blur(12px);max-width:94vw;overflow:auto;scrollbar-width:none;touch-action:pan-x}
+#inspection button{height:36px;padding:0 13px;font-size:13px;border:none;backdrop-filter:none;background:none}
+#inspection .selected{background:var(--brand-red)}
+#inspection button:not(.selected):hover{background:#ffffff22}
+#inspection button:first-child{background:#454545;position:sticky;left:0;z-index:2}
+#tools{position:absolute;right:var(--pad);top:calc(var(--pad) + 58px)}
+#tools button{font-size:12px;height:38px;padding:0 14px}
+#tools svg{width:16px;height:16px}
+#hud:has(.panel:not([hidden])) #tools{display:none}
+#hud:has(.panel:not([hidden])) #inspection{display:none}
+#hud:has(#inspection:not([hidden])) #stick{bottom:182px}
+#source img{margin-bottom:7px}
+@media(max-width:800px){
+#tools{top:68px}#tools span{display:none}
+#hud:has(#inspection:not([hidden])) .help{display:none}
+#inspection button{font-size:12px;padding:0 10px}#inspection{bottom:76px;width:94vw}
+#hud:has(#inspection:not([hidden])) #stick{bottom:137px}
+#source img{max-height:58vh}}
+@media(max-height:620px) and (min-width:801px){#inspection{bottom:76px}#dock{bottom:10px}#inspection button{height:30px}}
+#process{position:absolute;bottom:calc(var(--pad) + 76px);left:50%;transform:translateX(-50%);width:min(504px,94vw);border:var(--line);border-radius:20px;box-shadow:0 9px 30px #04101a30;padding:14px 18px 10px;background:#212121ec;backdrop-filter:blur(16px);pointer-events:auto}
+#process header{display:flex;align-items:center;justify-content:space-between}
+#stepLabel{font-weight:720;font-size:11px;letter-spacing:.14em;color:white;text-transform:uppercase}
+#stepName{display:block;letter-spacing:-.03em;font-size:20px;margin:4px 0}
+#explain{font-size:13px;line-height:1.42;color:#eee;margin:4px 0 6px}
+#process header button{height:30px;font-size:12px;padding:0 10px;background:#ffffff12;gap:6px}
+#process header button:hover{background:#ffffff28}
+#process svg{width:16px}
+#process footer{display:flex;align-items:center;justify-content:space-between}
+#process footer>button{width:36px;height:34px;padding:0}
+#progressDots{display:flex;gap:5px}
+#progressDots button{height:28px;padding:0 1px;border:0;background:none}
+#progressDots button:after{content:'';width:30px;height:4px;background:#ffffff3d;border-radius:5px}
+#progressDots button.current:after{background:var(--brand-red)}
+#progressDots button:hover:after{background:white}
+.indoors #tip,.indoors:has(.panel:not([hidden])) #process{display:none}
+.indoors #stick{bottom:268px}
+@media(max-width:800px){
+ #process{bottom:76px;padding:9px 13px 8px;border-radius:16px}#stepName{font-size:17px}#explain{font-size:12px}
+ #process header button{font-size:11px;padding:0 9px;height:27px}#stepLabel{font-size:10px;letter-spacing:.07em}
+ .indoors .help{display:none}.indoors #stick{width:80px;height:80px;left:14px;bottom:248px}
+ .secondary{gap:5px}.secondary button{font-size:12px;padding:0 10px;gap:5px}
+}
+@media(max-height:566px){
+ #process{bottom:9px;left:auto;right:10px;transform:none;width:min(380px,60vw);padding:8px 13px}
+ .indoors #left,.indoors .help,.indoors #dock{display:none}
+ .indoors #stick{bottom:18px;left:18px}
+ #stepName{font-size:16px}#explain{font-size:11px;margin-bottom:2px}
+}
+@media(min-width:801px) and (min-height:567px){
+ .indoors #process{left:auto;transform:none;right:var(--pad);bottom:var(--pad);width:min(435px,46vw)}
+ .indoors #dock{left:var(--pad);transform:none}
+ .indoors .help{bottom:calc(var(--pad) + 70px)}
+ .indoors #clock{display:none}
+ .indoors #mini{width:min(11vw,136px);height:min(11vw,136px)}
+}
+#progressDots button{backdrop-filter:none}
+@media(max-width:800px) and (min-height:567px){
+ .indoors #clock{display:none}
+ .indoors #mini{width:66px;height:66px}
+}
+#tools #yardView{margin-right:3px}
+@media(max-width:465px){#begin .secondary button{padding:0 9px;font-size:11px}#begin .secondary svg{display:none}#process header .row{gap:4px}#stepLabel{font-size:9px}#process header button{font-size:10px;padding:0 7px}}
+@media(max-width:349px){#begin .secondary button{padding:0 6px}#refPhoto svg{display:none}#stepLabel{letter-spacing:0}}
+#batchDetails .row{gap:6px}#batchDetails{margin:8px 0 3px}#stage{font-size:12px;flex:1;color:#fff}
+#batchDetails button{font-size:11px;height:29px;padding:0 11px}
+#track{height:3px;margin:10px 0 6px;background:#ffffff23}
+#batchMeter{height:100%;display:block;transform-origin:left;background:var(--brand-red)}
+@media(max-width:800px){.plant #stick{bottom:310px}#stage{font-size:10px}#batchDetails button{font-size:10px;padding:0 8px}}
+@media(max-height:566px){.plant #stick{bottom:18px}#batchDetails button{height:24px}#batchDetails{margin:2px 0}.plant #track{margin:4px 0}.plant #process{width:min(410px,66vw)}}
+@media(max-width:530px){#begin .secondary{flex-wrap:wrap;width:min(94vw,365px);margin:12px auto}#begin .secondary button{font-size:12px;padding:0 10px;height:34px}#begin .secondary:before{content:'';order:2;flex-basis:100%;height:0}#begin .secondary [data-mode]{order:3;min-width:74px}}
+@media(max-width:370px){#begin .secondary button{font-size:11px;padding:0 7px}#batchDetails button{padding:0 5px}#stage{font-size:9px}}
+#batchDetails button.selected:hover{color:white;background:var(--brand-deep)}
+@media(max-width:440px){#batchDetails .row{gap:4px}#batchDetails button{font-size:10px;padding:0 6px}#stage{max-width:91px;line-height:1.15}}
+@media(max-width:355px){#batchDetails button{font-size:9px;padding:0 4px}}
+#workNote{font-size:10px;color:#ccc;margin:5px 0 2px}#refNote{max-width:500px;color:#eaeaea;font-size:13px}
+#batchDetails button{transition:none}
+@media(max-width:950px){#begin .secondary button{padding:0 11px;font-size:13px}}
+@media(max-width:900px){#begin .secondary{display:grid;grid-template-columns:1.05fr .74fr 1fr 1.16fr;justify-content:center;gap:5px;margin:10px auto 14px;width:min(94vw,380px)}#begin .secondary:before{display:none}#begin .secondary [data-shop="4"]{grid-column:span 2}#begin .secondary button{font-size:12px;padding:0 10px;min-width:0!important;height:32px}#begin .secondary [data-mode]{order:3}}
+@media(max-width:375px){#begin .secondary button{font-size:11px;padding:0 6px}#stepLabel{font-size:8px}}
+@media(max-aspect-ratio:1/1){
+ #title{top:10%}
+ #title img{width:min(27svh,51vw)}
+ #intro{background:radial-gradient(ellipse 92% 44% at 50% 12%,#ffffffef,#ffffff94 52%,transparent 88%),linear-gradient(#f8fbff7a,transparent 47%,#101010e0)}
+}
+@media(max-height:480px) and (orientation:landscape){
+ #intro .location{font-size:9px;gap:4px;letter-spacing:.065em;height:38px}
+ #title img{width:31svh}
+ #begin{bottom:4%}
+ #begin .secondary{margin:6px auto 10px}
+ #custom{gap:14px;font-size:11px}
+ #intro .corner{width:36px;height:36px;padding:0}
+}
+@media(max-height:610px) and (max-width:500px) and (orientation:portrait){
+ #title{top:max(60px,11svh)}
+ #title img{width:min(24svh,47vw)}
+ #title p{font-size:clamp(11px,3.5vw,14px)}
+ #begin{bottom:72px}
+ #intro .corner{font-size:12px;gap:7px}
+}
+@media(max-height:480px) and (max-width:550px) and (orientation:landscape){
+ #intro .location{font-size:0}
+ #intro .corner{bottom:6px;width:30px;height:30px}
+ #begin .secondary{margin-bottom:14px}
+}
+/* Bilingual identity and controls */
+.brandRow{display:flex;align-items:center;gap:14px;line-height:1.23;min-height:52px}
+.brandRow .brandMark{box-sizing:content-box;background:white;padding:6px 8px;border-radius:9px;width:52px;height:42px;max-height:none;margin:0;display:block;object-fit:contain;flex:none}
+.brandRow h3{font-size:19px;font-weight:730}
+dialog .close{margin-top:9px}
+#clock{display:grid;grid-template-columns:auto auto;align-items:center;text-align:left;column-gap:11px;line-height:1.1}
+#clock .brandRow{grid-row:span 2}
+#clock .brandMark{box-shadow:0 2px 9px #0002}
+#clock #now{font-size:21px;margin:0;align-self:end}
+#clock #skyText{align-self:start;margin-top:4px;font-weight:630}
+#mini{background:#f1f0ed;box-shadow:0 0 0 2px var(--charcoal),0 4px 15px #0002}
+#mini:hover{box-shadow:0 0 0 3px var(--brand-red)}
+#score{background:var(--brand-red);color:white;border-radius:14px;padding:3px 7px;font-size:12px}
+#stepLabel,#count{border-left:3px solid var(--brand-red);padding-left:8px;color:white}
+#stepLabel{line-height:1.3}
+#stage:before{content:'';display:inline-block;width:6px;height:6px;margin:0 5px 1px 0;border-radius:50%;background:var(--brand-red)}
+#stops button.checked strong{color:white;background:var(--brand-red);border-radius:50%;line-height:21px}
+#stick b{background:var(--brand-red);border:2px solid white}
+#pins button:hover,.panel button.selected:hover,#inspection .selected:hover{background:var(--brand-deep);color:white}
+#pins button:after{box-shadow:0 0 0 1.5px white,0 2px 6px #0007}
+#searchbox:focus-within{border-color:#ff8588}
+#panel{max-height:calc(100dvh - var(--pad) * 2 - 130px);scrollbar-color:#aaa transparent}
+#panel hr{margin:14px 0}
+#panel h4{margin:12px 0 9px}
+#panel .brandRow{border-bottom:1px solid #ffffff30;padding-bottom:14px}
+#panel input[type=range]{display:block}
+#pass:hover #score{background:var(--brand-deep)}
+#plan{width:min(96vw,920px);max-width:96vw;padding:20px;max-height:94dvh}
+#planLayout{display:grid;grid-template-columns:minmax(0,1fr) 205px;gap:15px;align-items:center}
+#mapSurface{position:relative}
+#siteCanvas{display:block;width:100%;height:auto;border-radius:12px}
+#mapSurface .mapPoint{position:absolute;transform:translate(-50%,-50%);background:var(--brand-red);border:2px solid white;box-shadow:0 2px 5px #0004;font-weight:770;line-height:1;color:white;padding:0;height:clamp(24px,3.8vw,35px);aspect-ratio:1;backdrop-filter:none;font-size:13px}
+#mapSurface .linked{background:#202020;transform:translate(-50%,-50%) scale(1.13);z-index:1}
+#directory{display:grid;gap:4px}
+#directory button{justify-content:flex-start;height:clamp(32px,5vh,45px);border-radius:9px;padding:0 10px;gap:9px;font-size:13px}
+#directory button strong{font-size:11px;color:#fff;border-right:2px solid var(--brand-red);padding-right:9px;line-height:1.4}
+#directory button.linked{background:var(--brand-deep)}
+#directory button.linked strong{border-color:white}
+#directory button svg{margin-left:auto;width:14px}
+#mapOptions{display:flex;gap:6px;margin:14px 0}
+#plan small{display:block;margin-top:12px;color:#ddd;line-height:1.4}
+#mapPhoto{border-radius:10px;margin:0;max-height:60dvh}
+@media(min-width:780px) and (min-height:620px){
+ #mapOptions{margin:-44px 99px 23px auto;justify-content:flex-end;width:max-content}
+}
+@media(max-width:800px){
+ #clock{column-gap:6px;left:38%}
+ #clock #now{font-size:15px}
+ #clock .brandRow{min-height:37px}
+ #clock .brandMark{width:37px;height:30px;padding:5px}
+ #score{padding:3px 5px;font-size:10px}
+ #panel{max-height:calc(100dvh - 146px)}
+}
+@media(max-width:740px){
+ #plan{width:min(94vw,540px);padding:14px}
+ #planLayout{grid-template-columns:1fr;gap:11px}
+ #directory{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #directory button{font-size:12px;height:34px;gap:6px;padding:0 7px}
+ #directory button svg{display:none}
+ #directory button strong{padding-right:6px}
+ #mapSurface .mapPoint{font-size:10px;border-width:1px}
+ dialog{padding:16px}
+ .brandRow{min-height:44px;gap:10px}
+ .brandRow .brandMark{width:42px;height:34px;padding:5px 6px}
+ .brandRow h3{font-size:16px}
+ dialog .close{margin-top:4px;margin-left:7px;font-size:11px;padding:0 10px}
+}
+@media(max-width:500px){
+ #clock{left:36%;grid-template-columns:1fr;justify-items:center;text-align:center}
+ #clock .brandRow{display:none}
+ #panel{right:3vw}
+ #process #stepLabel{padding-left:5px;letter-spacing:.025em}
+}
+@media(max-width:370px){
+ #directory button{font-size:11px}
+ #mapSurface .mapPoint{height:22px}
+ #clock{display:none}
+}
+@media(max-height:566px){#clock{display:none}#panel{max-height:calc(100dvh - 90px)}#hud:has(.panel:not([hidden])) #dock{display:none}}
+
+@media(min-width:801px){
+ #panel{width:342px;padding:16px;max-height:calc(100dvh - var(--pad) * 2 - 120px)}
+ #panel .brandRow{padding-bottom:10px}
+ #searchbox{margin-top:10px}
+ #locations{margin-top:10px;gap:5px}
+ #locations button{padding:0 10px}
+ #panel hr{margin:10px 0}
+ #panel h4{margin:8px 0}
+}
+@media(min-width:801px) and (max-height:760px){
+ #panel{padding:12px 15px}
+ #panel button{height:31px}
+ #panel .brandRow{padding-bottom:6px}
+ #panel #search{height:34px}
+ #panel hr{margin:8px 0}
+}
+@media(max-width:800px){
+ #hud:has(.panel:not([hidden])) #left{visibility:hidden}
+}
+@media(min-width:801px) and (max-height:566px){#panel{max-height:calc(100dvh - 104px)}}
+#officeNote{font-size:11px;color:#d1cbc2;margin:6px 0 4px}
+@media(min-width:901px) and (max-width:1200px){
+ #begin .secondary{gap:5px}
+ #begin .secondary button{font-size:clamp(11px,1.26vw,14px);padding:0 1.02vw;gap:5px}
+}
+@media(max-width:840px){#begin .secondary svg{display:none}}
+@media(max-width:900px){
+ #begin .secondary{grid-template-columns:1fr 1.12fr 1fr;width:min(94vw,418px);gap:5px}
+ #begin .secondary [data-shop="4"]{grid-column:auto}
+ #begin .secondary button{padding:0 4px;font-size:clamp(10px,3vw,12px)}
+}
+@media(max-height:415px) and (max-width:900px){
+ #begin .secondary button{height:26px}
+ #begin .secondary{margin:5px auto 9px}
+ #play{height:38px}
+}
+#opsLine{display:flex;align-items:center;justify-content:space-between;gap:5px;margin:7px 0 1px}
+#opsStatus{font-size:12px;font-weight:720;color:#fff}
+#opsLine button{height:32px;padding:0 14px;font-size:12px}
+#orderPanel{width:min(94vw,920px);max-width:96vw;padding:20px;line-height:1.45}
+#boardCanvas{display:block;width:100%;height:auto;margin:16px 0;border:1px solid #ffffff30;border-radius:10px}
+#orderPanel p{max-width:none;font-size:14px;margin:9px 0 14px}
+#orderPanel small{display:block;font-size:12px;color:#ccc;margin-top:14px}
+#orderPanel button.primary{background:var(--brand-red);color:white;font-weight:700}
+#orderPanel button.primary:hover{background:var(--brand-deep)}
+#orderPanel #truckOptions{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 16px}
+#orderFooter{display:flex;gap:9px;flex-wrap:wrap}
+#orderState{font-size:15px;font-weight:760}
+#reelLink{display:flex;align-items:center;gap:10px;width:fit-content;font-weight:600;margin-top:9px;color:white}
+#reelLink img{width:34px;height:54px;object-fit:cover;margin:0;border-radius:4px}
+@media(max-width:650px){
+ #orderPanel{padding:13px}
+ #orderPanel p{font-size:13px}
+ #orderPanel button{font-size:11px;padding:0 10px}
+ #orderPanel .brandRow h3{font-size:14px}
+ #orderPanel .brandRow{gap:6px}
+ #orderPanel #truckOptions{display:grid;grid-template-columns:1fr 1fr}
+ #opsLine button{height:29px}
+ #opsStatus{font-size:11px}
+ #orderPanel small{font-size:11px}
+ .ops #stick{bottom:300px}
+}
+@media(max-height:566px){
+ .ops #stick{bottom:16px}
+ #orderPanel{padding:12px}
+}
+@media(min-width:901px) and (max-width:1270px){
+ #begin .secondary button{padding:0 .86vw;font-size:clamp(11px,1.14vw,14px)}
+ #begin .secondary{gap:5px}
+}
+@media(max-width:900px){
+ #begin .secondary{grid-template-columns:repeat(6,1fr);width:min(94vw,474px)}
+ #begin .secondary [data-shop],#begin .secondary [data-shop="4"]{grid-column:span 2}
+ #begin .secondary [data-mode]{grid-column:span 1}
+}
+
+@media(max-width:600px) and (orientation:landscape){#begin .secondary{width:min(78vw,404px)}}
+@media(min-width:901px) and (max-width:1090px) and (max-height:610px){#begin{bottom:68px}}
+/* Kuwait clock and current conditions */
+#timeRow{gap:6px;margin-bottom:7px}
+#timeRow strong{margin-right:auto;font-size:14px;letter-spacing:-.025em}
+#panel #timeRow button{gap:6px;padding:0 11px}
+#live svg{width:17px;height:17px}
+#live:not(.selected) circle{color:#ff5255}
+#live.selected{background:var(--brand-red);box-shadow:inset 0 0 0 1px #ffffff16}
+#conditions{margin:6px 0 8px;padding:8px 11px;background:#10101192;border:var(--line);border-radius:12px;line-height:1.4}
+#weatherHeader,#weatherMeta,#weatherSummary{display:flex;justify-content:space-between;align-items:center;gap:6px}
+#weatherHeader{font-size:13px;font-weight:730}
+#kuwaitClock{font-variant-numeric:tabular-nums;white-space:nowrap}
+#weatherSummary{font-size:12px;margin:4px 0 2px;color:#fff}
+#weatherWind{color:#dedede;font-size:11px;white-space:nowrap}
+#weatherMeta{font-size:10.5px;color:#bfbfc1}
+#weatherMeta a{color:inherit;text-underline-offset:2px}
+#panel #retryWeather{padding:0 9px;height:26px;font-size:11px}
+#skyText{line-height:1.24;max-width:174px}
+#clock.synced #skyText::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff3b40;vertical-align:2px;margin-right:6px;box-shadow:0 0 0 2px #fff6}
+@media(max-width:800px){
+ #panel{padding:14px}
+ #panel hr{margin:10px 0}
+ #panel .brandRow{padding-bottom:10px}
+ #panel #locations{gap:5px}
+ #panel #locations button{padding:0 9px}
+ #skyText{max-width:106px}
+}
+@media(max-width:500px){
+ #skyText{max-width:87px}
+ #clock{left:35%}
+}
+@media(max-width:360px){
+ #timeRow strong{font-size:12px}
+ #panel #timeRow button{padding:0 8px;font-size:11px}
+ #weatherSummary{flex-wrap:wrap}
+}
+#weatherValue{gap:6px}
+#weatherIcon{width:16px;height:16px}
+#panel{z-index:3}
+#hud:has(#panel:not([hidden])) #tip{display:none}
+@media(max-width:800px),(max-height:566px){
+ #hud:has(#panel:not([hidden])) :is(.help,#zoom){display:none}
+}
+@media(min-width:801px) and (max-height:819px){
+ #panel{max-height:calc(100dvh - var(--pad)*2 - 111px);padding:11px 15px}
+ #panel .brandRow{padding-bottom:6px}
+ #panel #searchbox,#panel #locations{margin-top:7px}
+ #panel hr{margin:6px 0}
+ #panel button{height:31px}
+ #panel #search{height:34px}
+}
+@media(min-width:801px) and (max-height:566px){#panel{max-height:calc(100dvh - 104px)}}
+@media(max-width:370px) and (min-height:567px){
+ #clock.synced{display:flex;flex-direction:column;left:33%;max-width:75px}
+ #clock.synced #now,#clock.synced #skyText{align-self:center}
+ #hud:not(:has(#panel:not([hidden]))) #clock.synced{display:none}
+}
+#gateLine{display:flex;gap:6px;align-items:center;justify-content:space-between;margin:6px 0}
+#gateStatus{font-size:12px;font-weight:700;line-height:1.4}
+#runCheck{height:32px;padding:0 13px;font-size:12px}
+#gateDialog{width:min(94vw,412px)}
+#gateDialog label{display:flex;align-items:center;gap:10px;cursor:pointer;margin:14px 0}
+#gateDialog input{flex:none;width:19px;height:19px;accent-color:var(--brand-red);margin:0}
+#gateDialog button.primary{background:var(--brand-red)}
+#gateDialog button:disabled{opacity:.5;cursor:default}
+#gateDialog p{font-size:12px;color:#d2d2d2;margin-bottom:0}
+#samplePass{border-left:4px solid var(--brand-red);border-radius:8px;background:white;color:#333;display:grid;gap:6px;padding:14px;margin:16px 0 18px}
+#samplePass small{color:var(--brand-deep);font-weight:800;font-size:11px;letter-spacing:.1em}
+#samplePass strong{font-size:19px;margin-bottom:3px}
+@media(max-width:800px){.gate #stick{bottom:303px}#gateStatus{font-size:11px}}
+@media(max-height:566px){.gate #stick{bottom:15px}}
+#gateLine{flex-wrap:wrap}#gateStatus{flex:1;min-width:106px}
+#runCheck,#gateTrip,#yardTrip{height:33px;padding:0 12px;font-size:12px}
+#panel #menuTrip{width:100%;margin-top:8px;gap:6px}
+#menuTrip svg{width:13px;fill:currentColor}
+#trip{position:absolute;bottom:var(--pad);left:50%;transform:translateX(-50%);width:min(510px,94vw);border-radius:21px;background:rgba(26,26,27,.93);box-shadow:0 7px 30px #0004;border:var(--line);padding:12px 16px;pointer-events:auto;backdrop-filter:blur(16px)}
+#trip header,#trip footer,#tripStops{display:flex;align-items:center;gap:6px}
+#tripID,#loadCount{font-size:11px;font-weight:700}
+#tripID{border-left:3px solid var(--brand-red);text-transform:uppercase;padding-left:7px;letter-spacing:.09em}
+#loadCount{margin-left:auto;color:#dedede}
+#trip button{height:33px;font-size:12px;padding:0 13px;gap:6px;flex:1;background:#ffffff0c}
+#trip button:hover{background:#ffffff29}
+#trip #tripPause{background:var(--brand-red)}
+#trip #tripClose,#trip #tripPhoto{flex:none;width:33px;padding:0}
+#trip #tripClose{height:25px;font-size:19px;border:0;background:none}
+#tripPhase{font-size:19px;display:block;margin:3px 0 7px;letter-spacing:-.025em}
+#trip #tripStops{gap:0}
+#tripStops button{border:0;backdrop-filter:none;color:#c2c2c5;height:23px;border-radius:5px;padding:0;font-size:12px}
+#tripStops .active{background:#ea262a36;color:#fff;box-shadow:inset 0 -2px var(--brand-red)}
+#trip #tripTime{height:18px;display:block;margin:4px 0 10px}
+.following :is(#dock,#tip,#tools,#zoom,.help,#stick),.following:has(#panel:not([hidden])) #trip{display:none!important}
+@media(max-width:550px){
+ #trip{padding:9px 11px;bottom:10px}#trip #tripStops button{font-size:11px}
+ #trip footer button{padding:0 6px;font-size:11px}#trip footer{gap:4px}
+ #trip #tripSpeed{flex:none;width:38px}#tripPhase{font-size:16px}#tripID,#loadCount{font-size:10px}
+ #gateStatus{flex-basis:100%}#gateLine button{flex:1}
+ .gate #stick{bottom:322px}
+}
+@media(max-height:515px){
+ #trip{padding:5px 11px;bottom:6px;width:min(540px,95vw)}
+ #trip #tripTime{margin:1px 0 4px}#tripPhase{font-size:14px;margin:0}
+ #trip footer button{height:27px}
+ .gate #stick{bottom:15px}
+}
+
+@media(min-width:1081px) and (max-width:1300px){#clock{left:43%}}
+@media(max-width:365px){#trip footer button{font-size:10px;padding:0 4px}}
+#plantViews{position:absolute;bottom:calc(var(--pad) + 73px);left:50%;transform:translateX(-50%);background:#212326ed;padding:5px;border-radius:30px;gap:2px;border:var(--line)}
+#plantViews button{padding:0 15px;height:34px;font-size:13px;white-space:nowrap;background:none;border:none;backdrop-filter:none}
+#plantViews :is(#prevCar,#nextCar){padding:0;width:34px;background:#ffffff1a}
+#plantViews :is(#prevCar,#nextCar):hover{background:#ffffff38}
+@media(max-width:480px){
+ #plantViews button{padding:0 11px;font-size:12px}
+ #plantViews:has(#nextCar:not([hidden])) [data-plant="hq-parking"]{display:none}
+}
+@media(max-width:350px){#plantViews button{padding:0 8px}}
+#plantViews [aria-pressed=true]{background:var(--brand-red)}
+#hud:has(#panel:not([hidden])) #plantViews{display:none}
+#panel #quickViews{gap:5px;margin-top:8px}
+#panel #quickViews button{margin:0;font-size:11px;flex:1;white-space:nowrap;padding:0 5px}
+@media(max-width:800px){#hud:has(#plantViews:not([hidden])) .help{display:none}}
+@media(max-height:460px){#plantViews{bottom:calc(var(--pad) + 58px)}}
+#panel #quickViews #lotButton{flex:.69}
+@media(max-width:408px){#quickViews svg{display:none}#panel #quickViews button{font-size:10.5px;padding:0 2px}}
+/* Leave room for action words and allow compact screens to wrap. */
+#play{width:auto;min-width:clamp(205px,18vw,275px);padding:0 30px;font-size:clamp(21px,1.75vw,29px)}
+#begin .secondary button{gap:6px}
+#manual p{margin:12px 0;line-height:1.5}
+#manual small{color:#c8c8c8}
+#panel #quickViews #lotButton{flex:1}
+#panel #quickViews button{padding:0 4px;gap:4px}
+#actions button{padding:0 7px;gap:6px}
+#panel #quickViews{display:grid;grid-template-columns:1.18fr 1fr 1.1fr}
+#quickViews button:only-child{grid-column:1/-1}
+#process header{gap:6px}
+#process header .row{flex-shrink:0}
+#stepLabel{letter-spacing:.06em}
+#plantViews button{padding:0 12px}
+#trip footer button{padding:0 9px}
+#trip #tripSpeed{flex:0 0 46px}
+#guide #count{letter-spacing:.06em}
+@media(min-width:901px) and (max-width:1410px){
+ #begin .secondary{gap:5px}
+ #begin .secondary button{padding:0 .69vw;font-size:clamp(10.5px,1.08vw,14px)}
+}
+@media(max-width:900px){
+ #begin .secondary{grid-template-columns:repeat(12,minmax(0,1fr));width:min(94vw,515px)}
+ #begin .secondary [data-shop],#begin .secondary [data-shop="4"]{grid-column:span 4}
+ #begin .secondary button:nth-child(n+7){grid-column:span 3}
+ #begin .secondary button{padding:0 3px;font-size:clamp(10px,2.86vw,13px)}
+ #begin .secondary svg{display:none}
+ #dock button{gap:6px;padding:0 11px}
+}
+@media(max-width:550px){
+ #trip footer button{padding:0 5px;font-size:11px}
+ #trip #tripSpeed{flex-basis:35px}
+ #plantViews button{padding:0 9px;font-size:11px}
+ #process header .row{gap:4px}
+ #process header button{padding:0 7px;font-size:11px}
+ #stepLabel{letter-spacing:.02em}
+ #batchDetails button{padding:0 6px}
+ #batchDetails .row{flex-wrap:wrap}
+ #batchDetails #stage{max-width:none;min-width:60px}
+ #gateLine button{padding:0 8px}
+}
+@media(max-width:420px){
+ #dock svg,#refPhoto svg,#quickViews svg{display:none}
+ #dock button{padding:0 13px}
+ #plantViews button{padding:0 7px}
+ #panel #quickViews button{font-size:10.5px;padding:0 1px}
+ #actions button{padding:0 5px}
+}
+@media(max-width:370px){
+ #dock button{font-size:12px;padding:0 10px}
+ #plantViews button{font-size:10px;padding:0 6px}
+ #trip footer button{font-size:10px;padding:0 3px}
+ #trip #tripPhoto{width:28px}
+ #process header button{padding:0 5px;font-size:10px}
+ #begin .secondary button:nth-child(n+7){white-space:normal;line-height:1.1}
+ #panel #quickViews button{white-space:normal;line-height:1.12}
+ #orderFooter{flex-wrap:wrap}
+}
+@media(max-height:610px){#play{font-size:18px;padding:0 20px;min-width:0}}
+#panel #quickViews:has(button[hidden]){display:flex}
+#quickViews:has(button[hidden]) button:not([hidden]){flex:1}
+#stage{overflow-wrap:normal}
+@media(max-width:420px){
+ #process header button{padding:0 6px;font-size:10px}
+ #process header .row{gap:3px}
+ #plantViews button{padding:0 6px}
+}
+@media(max-width:355px){
+ #plantViews button{padding:0 5px}
+ #process header{flex-wrap:wrap;row-gap:4px}
+ #process header .row{margin-left:auto}
+}
+@font-face{font-family:ArabicUI;src:url('./assets/NotoSansArabic-Regular.ttf') format('truetype');font-weight:100 549;font-display:swap}
+@font-face{font-family:ArabicUI;src:url('./assets/NotoSansArabic-Bold.ttf') format('truetype');font-weight:550 900;font-display:swap}
+.language{font-family:Inter,ArabicUI,Arial,sans-serif;letter-spacing:0;gap:7px;padding:0 14px;font-size:14px;line-height:1.3}
+.language[lang=ar]{font-size:16px}
+.language svg{width:17px;height:17px}
+.topright{direction:ltr}
+.topright button:not(.language){direction:inherit}
+dialog .language{float:right;margin:9px 0 8px 7px;padding:0 10px}
+dialog .language[lang=ar]{font-size:14px}
+dialog .language svg{display:none}
+dialog>.brandRow{margin-inline-end:8px}
+#plan #mapOptions{margin:10px 0 14px;clear:both}
+#plan #planLayout{clear:both}
+#hud #tools #yardView span{display:inline}
+#score,#tripSpeed,#time,#tripTime,#progress,#radar,#mapSurface{direction:ltr}
+html[lang=ar] body{font-family:ArabicUI,Inter,Arial,sans-serif;line-height:1.6}
+html[lang=ar] body *{letter-spacing:normal}
+:lang(ar) .topright button:not(.language){direction:rtl}
+html[lang=ar] button{line-height:1.45}
+html[lang=ar] .language{font-size:13px}
+html[lang=ar] #stepLabel{line-height:1.55}
+html[lang=ar] :is(#explain,dialog p){line-height:1.8}
+html[lang=ar] :is(#clock,#panel,#process,#trip,dialog,#guide){text-align:right}
+html[lang=ar] #clock{line-height:1.45}
+html[lang=ar] #title p{line-height:1.65}
+html[lang=ar] :is(#timeRow strong,#stops svg,#loadCount){margin-right:0;margin-left:auto}
+html[lang=ar] #stops svg{margin-right:auto;margin-left:0}
+html[lang=ar] #loadCount{margin-right:auto;margin-left:0}
+html[lang=ar] :is(#stepLabel,#count,#tripID){border-left:none;border-right:3px solid var(--brand-red);padding-right:7px;padding-left:0}
+html[lang=ar] :is(#stops,#directory,[data-icon=next],[data-icon=prev]) svg,
+html[lang=ar] #process footer svg,html[lang=ar] #guide :is(#next,#previous) svg{transform:scaleX(-1)}
+html[lang=ar] #directory button strong{border:0;border-left:2px solid var(--brand-red);padding:0 0 0 8px}
+html[lang=ar] #inspection button:first-child{left:auto;right:0}
+html[lang=ar] dialog :is(.close,.language){float:left;margin-right:6px;margin-left:0}
+html[lang=ar] #tripStops{direction:ltr}
+html[lang=ar] :is(#weatherSummary,#weatherHeader,#weatherMeta){line-height:1.65}
+html[lang=ar] #district{max-width:170px}
+html[lang=ar] #tools{direction:ltr}
+html[lang=ar] #tools button{direction:rtl}
+#search{unicode-bidi:plaintext}
+@media(min-width:1081px) and (max-width:1460px){#clock{left:39%}}
+@media(min-width:801px) and (max-width:1180px){#hud .topright span{display:none}#hud .topright button{padding:0 13px}#clock{left:42%}}
+@media(max-width:900px){#clock{left:37%}#intro .language{padding:0 12px}}
+@media(max-width:800px){
+ .topright .language{width:auto;padding:0 10px;font-size:12px}
+ .topright .language[lang=ar]{font-size:14px}
+ .topright .language svg{display:none}
+ #clock{left:33%}
+ dialog .language{margin:4px 0 5px 5px;font-size:11px}
+}
+@media(max-width:680px){
+ #hud #clock,#hud #clock.synced{top:65px;left:calc(var(--pad) + 95px);transform:none;max-width:119px;display:block}
+ #hud #clock .brandRow,#hud.indoors #clock,#hud:has(#panel:not([hidden])) #clock{display:none}
+ #clock #now{font-size:13px}
+ #clock #skyText{display:block;line-height:1.4;font-size:10px}
+ #intro .topright{gap:5px}
+ dialog .brandRow{clear:both}
+ dialog .close,dialog .language{margin-top:0;margin-bottom:8px}
+ #hud #tools{top:65px}
+ #intro .location{font-size:10px;letter-spacing:.03em;gap:4px}
+ #intro .location svg{width:13px}
+ html[lang=ar] #district{max-width:98px}
+ html[lang=ar] #explain{font-size:12px}
+}
+@media(max-width:400px){
+ #hud .topright{gap:4px}
+ #hud .topright button{height:35px}
+ #hud .topright .language{padding:0 8px;font-size:12px}
+ #hud .topright .map,#hud #menu{width:35px}
+ #hud #pass{padding:0 7px;gap:3px}
+ #hud .topright svg{width:16px}
+ #hud #mini{width:66px;height:66px}
+ #hud #clock{left:94px}
+ #intro .topright .expand{width:32px}
+ #intro .language{padding:0 8px}
+}
+@media(max-width:365px),(max-height:566px){#hud #clock,#hud #clock.synced{display:none}}
+
+
+.starting #intro{background:linear-gradient(#fff 15%,#f5f4f2 72%,#e7e6e4)}
+.starting #intro :is(#begin,.corner,.expand,.location){display:none}
+.starting #title{top:18%}
+.starting #title img{width:min(30svh,43vw,320px)}
+#startup{position:fixed;inset:63% 0 auto;z-index:5;text-align:center;color:var(--charcoal);font-weight:650;font-size:clamp(14px,2vw,18px);padding:0 1rem}
+#startup #msg{position:static;transform:none;margin:15px auto;max-width:38em}
+#startup .track{margin:auto;width:min(58vw,300px);height:5px;background:#dedbd9;border-radius:8px;overflow:hidden}
+#startup .track::before{content:"";display:block;width:45%;height:100%;border-radius:8px;background:var(--brand-red);animation:prepare 1.25s ease-in-out infinite alternate}
+@keyframes prepare{from{transform:translateX(-100%)}to{transform:translateX(225%)}}
+#startup .track{direction:ltr}
+@media(prefers-reduced-motion:reduce){#startup .track::before{animation:none;width:100%}}
+@media(max-height:480px){.starting #title{top:9%}#startup{top:56%}}
+</style>
+</head>
+<body>
+<div id="intro">
+ <div class="row location"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5.3-8 12-8 12S4 15.3 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg>Mina Abdullah, Kuwait</div>
+ <div id="title"><h1><img src="./assets/logo.svg" alt="RECAFCO · ريكافكو · Since 1976" width="87" height="70"></h1><p>Real Estate Construction &amp; Fabrication Co.</p></div>
+ <div class="topright row"><button data-icon="expand" class="circle expand" title="Full screen"></button></div>
+ <div id="begin">
+  <button class="primary" id="play" data-icon="play" data-mode="walk">Start walking</button>
+  <div class="row center secondary"><button data-shop="7">Operations</button><button data-shop="5">Headquarters</button><button data-shop="6">Administration</button><button data-shop="4">Maintenance</button><button data-shop="3">Batching plant</button><button data-shop="2">Hollowcore</button><button data-shop="0">Precast</button><button data-shop="1" title="Glass fibre reinforced concrete">GRC</button><button data-mode="fly" data-icon="fly">From above</button><button data-mode="tour" data-icon="tour">Guided tour</button></div>
+  <div id="custom" class="row center" aria-label="Choose your helmet and vest colors" role="group"><div class="row" id="helmet"><b>Helmet</b></div><div class="row" id="vest"><b>Vest</b></div></div>
+ </div>
+ <button class="corner left help" data-icon="keys">How to use</button>
+ <button class="corner right map" data-icon="map">Site map</button>
+</div>
+<div id="hud" hidden>
+ <div id="pins"></div>
+ <div id="plantViews" class="row" hidden><button data-plant="parking">Gate parking</button><button data-plant="hq-parking">Office parking</button><button data-plant="shades">Car shades</button><button id="prevCar" aria-label="Previous car" data-icon="prev" hidden></button><button data-plant="cars">Cars</button><button id="nextCar" aria-label="Next car" data-icon="next" hidden></button><button data-plant="palms">Date palms</button><button data-plant="trees">Trees</button></div>
+ <div id="left"><button id="mini" class="map" aria-label="Open site map" title="Open site map"><canvas id="radar" width="360" height="360"></canvas></button><div id="district">Mina Abdullah</div></div>
+ <div id="clock"><strong id="now"></strong><span id="skyText"></span></div>
+ <div class="topright row"><button class="map" data-icon="map" title="Map"><span>Map</span></button><button id="pass" data-icon="pin" title="Places visited" aria-haspopup="dialog" aria-controls="passport"><span>Places visited</span><b id="score">0/10</b></button><button class="circle expand" data-icon="expand" title="Full screen"></button><button id="menu" aria-controls="panel" aria-expanded="false" data-icon="menu" title="Menu"><span>Menu</span></button></div>
+ <section class="panel" id="panel" hidden>
+ <h3>Explore RECAFCO</h3>
+ <label class="row" id="searchbox" data-icon="search"><input id="search" type="search" placeholder="Find a place" aria-label="Find a place"></label>
+ <div id="locations"></div><div class="row" id="quickViews"><button id="menuTrip" data-icon="play">Follow a truck</button><button id="lotButton">Gate parking</button><button id="greenery">Trees &amp; palms</button></div>
+ <hr><div class="row" id="timeRow"><strong>Time</strong>
+  <button id="local" aria-pressed="false" title="Use Kuwait time and choose the weather yourself">Kuwait time</button>
+  <button id="live" aria-label="Live time and weather" aria-pressed="false" aria-controls="conditions" title="Use the current time and weather in Mina Abdullah"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6" stroke="none" fill="currentColor"/><path d="M7.6 7.6a6.2 6.2 0 0 0 0 8.8M16.4 7.6a6.2 6.2 0 0 1 0 8.8M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15"/></svg>Live</button>
+ </div>
+ <input type="range" id="time" min="0" max="1439" step="1" value="930" aria-label="Time of day">
+ <div id="conditions" hidden>
+  <div id="weatherHeader"><span>Mina Abdullah</span><time id="kuwaitClock"></time></div>
+  <div id="weatherSummary" role="status"><span class="row" id="weatherValue"><svg id="weatherIcon" viewBox="0 0 24 24" aria-hidden="true"><path id="weatherPath"/></svg><span id="weatherReading"></span></span><span id="weatherWind"></span></div>
+  <div id="weatherMeta"><span id="observed"></span><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a><button id="retryWeather" hidden>Try again</button></div>
+ </div>
+ <h4 id="presetsTitle">Choose the weather</h4>
+ <div id="weather" class="row"><button class="selected">Clear</button><button>Cloudy</button><button>Dusty</button></div>
+ <hr><div class="row" id="actions"><button id="names" data-icon="pin" class="selected"><span>Hide names</span></button><button id="photo" data-icon="camera">Save photo</button></div>
+ <div class="row" style="margin-top:10px"><button id="home" data-icon="home" style="flex:1">Back to start</button></div>
+ </section>
+ <div id="tools"><button id="yardView" hidden data-icon="fly">Outside</button> <button id="motion" title="Pause machines" data-icon="pause"><span>Pause machines</span></button></div>
+ <div id="inspection" hidden><button id="yardTrip" class="primary" hidden>Follow a truck</button><button id="compare" data-icon="camera">View photo</button><button data-shop="4" data-icon="walk">Enter workshop</button><button data-shop="3" data-icon="walk">Enter plant</button><button data-shop="2">Enter Hollowcore</button></div>
+ <section id="process" hidden>
+ <header><span id="stepLabel"></span><div class="row"><button id="workLink" hidden>Site map</button><button id="refPhoto" data-icon="camera">View photo</button><button id="otherShop"></button></div></header>
+ <strong id="stepName"></strong><p id="explain"></p>
+ <div id="batchDetails" hidden><div class="row"><span id="stage"></span><button id="replayBatch" title="Watch this step again">Watch again</button><button id="benchView" hidden>View tools</button><button id="cutaway" class="selected">Show covers</button><button id="inspectPlant">Close-up</button></div><div id="workNote" hidden>This is an example repair.</div><div id="track"><i id="batchMeter"></i></div></div>
+ <div id="gateLine" hidden><span id="gateStatus"></span><button id="runCheck">Check truck</button><button id="gateTrip" class="primary">Follow a truck</button></div>
+ <div id="opsLine" hidden><span id="opsStatus"></span><button class="primary" id="openBoard">View order</button></div>
+ <div id="officeNote" hidden>The rooms show an example layout.</div><footer><button id="prevStep" data-icon="prev" title="Previous stop"></button><div id="progressDots"></div><button class="primary" id="nextStep" data-icon="next" title="Next stop"></button></footer>
+ </section>
+ <div id="tip"></div>
+ <div id="guide" hidden><button class="circle" id="previous" data-icon="prev" title="Previous stop"></button><div><small id="count"></small><strong id="stopName"></strong></div><button id="pause" class="circle" title="Pause tour"></button><button id="next" class="circle" data-icon="next" title="Next stop"></button></div>
+ <section id="trip" hidden aria-label="Truck journey">
+  <header><span id="tripID"></span><span id="loadCount"></span><button id="tripClose" aria-label="Leave truck view" title="Leave truck view">×</button></header>
+  <strong id="tripPhase"></strong>
+  <div id="tripStops"><button data-sec="0">Enter</button><button data-sec="13">Yard</button><button data-sec="31">Load</button><button data-sec="67">Return</button><button data-sec="105">Leave</button></div>
+  <input id="tripTime" type="range" min="0" max="122" step=".1" value="0" aria-label="Journey time">
+  <footer><button id="tripPause">Pause</button><button id="tripSpeed" title="Change speed">2×</button><button id="tripView">From above</button><button id="tripSwap">Next truck</button><button id="tripPhoto" data-icon="camera" title="Company photo" aria-label="Company photo"></button></footer>
+ </section>
+ <div id="dock"><button data-mode="walk" data-icon="walk">Walk</button><button data-mode="fly" data-icon="fly">From above</button><button data-mode="tour" data-icon="tour">Guided tour</button></div>
+ <div id="stick" hidden><b></b></div>
+ <button class="corner left help" data-icon="keys">How to use</button>
+ <div id="zoom" class="row"><button class="circle" id="minus" data-icon="minus" title="Zoom out"></button><button class="circle" id="plus" data-icon="plus" title="Zoom in"></button></div>
+</div>
+<dialog id="gateDialog" aria-labelledby="gateTitle">
+ <button class="close">Close ×</button><h3 id="gateTitle">Check truck</h3>
+ <div id="samplePass"><small>RECAFCO · PRACTICE ONLY</small><strong id="passName"></strong><span id="passCargo"></span><span id="passRoute"></span></div>
+ <label><input type="checkbox"><span id="passConfirm"></span></label>
+ <label><input type="checkbox"><span id="loadConfirm"></span></label>
+ <div class="row"><button id="reviewHold">Hold truck</button><button id="releaseTruck" class="primary" disabled>Let truck pass</button></div>
+ <p>This is a practice check. Tick both boxes to let the truck pass. If you hold it, traffic stops until you check it again and let it pass.</p>
+</dialog>
+<dialog id="orderPanel" aria-labelledby="orderTitle">
+ <button class="close">Close ×</button><h3 id="orderTitle">Operations</h3>
+ <canvas id="boardCanvas" width="1200" height="480" aria-label="Simulated operations board"></canvas>
+ <div id="orderState" role="status"></div>
+ <p id="orderInfo"></p>
+ <div id="truckOptions" hidden><button>Truck 01</button><button>Truck 02</button><button>Truck 03</button><button>Truck 04</button></div>
+ <div id="orderFooter"><button id="qualityHold" hidden>Put on hold</button><button class="primary" id="advanceOrder"></button></div>
+ <small>This is a practice order. It stays in your browser and does not affect the real factory.</small>
+</dialog>
+<dialog id="source"><button class="close">Close ×</button><h3 id="originalName"></h3><img id="actual" alt="RECAFCO photo"><div id="refNote" hidden>This factory photo is for comparison. The workshop layout is an example.</div><a id="reelLink" hidden target="_blank" rel="noopener noreferrer" href="#"><img id="reelThumb" alt=""><span id="reelLabel"></span></a><small id="photoCredit">RECAFCO · 2025 company profile &nbsp; / &nbsp; Company photo</small></dialog>
+<dialog id="passport" aria-labelledby="visitedTitle"><button class="close">Close ×</button><h3 id="visitedTitle">Places visited</h3><p id="discovered"></p><progress id="progress" aria-labelledby="visitedTitle" max="10"></progress><div id="stops"></div></dialog>
+<dialog id="plan" aria-labelledby="planTitle">
+ <button class="close">Close ×</button><h3 id="planTitle">Site map</h3>
+ <div id="mapOptions"><button id="mapExplore">Choose a place</button><button id="mapOriginal">2025 map</button></div>
+ <div id="planLayout">
+  <div id="mapSurface"><canvas id="siteCanvas" width="1380" height="1110" aria-label="Diagram of the RECAFCO site"></canvas></div>
+  <div id="directory" aria-label="Places"></div>
+ </div>
+ <img id="mapPhoto" alt="RECAFCO company profile, 2025 aerial site map" hidden>
+ <small>Mina Abdullah, Kuwait · Based on the 2025 RECAFCO site map. Building positions, roads and equipment are approximate.</small>
+</dialog>
+<dialog id="manual" aria-labelledby="helpTitle"><button class="close">Close ×</button><h3 id="helpTitle">How to use</h3>
+<p><b>Walk</b> from the main gate. Drag to look around. Move with the arrow keys, W A S D or the round control on your screen. Hold Shift to run.</p>
+<p><b>From above</b> shows the whole site. Drag to turn the view. Scroll or pinch to zoom. Drag with the right mouse button to move across the site.</p>
+<p><b>Guided tour</b> takes you around the site automatically. Use the arrows to change stops. Press Space to pause or continue.</p>
+<p><b>Find a place.</b> Pick a name on the map or in the menu. Inside a building, use the arrows to explore. Press 0 for the entrance or 1 to 4 for a stop.</p>
+<p><b>Time and weather.</b> Choose Live for the current time and local weather estimate. Choose Kuwait time to set only the clock. Moving the slider or choosing the weather turns off Live.</p>
+<p><b>Keyboard shortcuts</b><br>M opens the map. P shows places visited. Esc opens or closes the menu or closes a window.</p>
+<small>The factory layout and work steps are examples.</small>
+</dialog>
+<div id="startup"><div class="track"></div><div id="msg" role="status">Loading the factory…</div><button class="primary" hidden id="retry" onclick="location.reload()">Try again</button></div>
+<script type="module" src="./src/main.ts"></script></body></html>

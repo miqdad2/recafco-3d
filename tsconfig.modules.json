@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noImplicitAny": true, "strictNullChecks": true },
+  "include": ["src/*.ts","vite.config.ts"],
+  "exclude": ["src/scene.ts", "src/main.ts"]
+}
