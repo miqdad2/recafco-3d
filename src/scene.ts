@@ -1,3 +1,29 @@
+import { loadingCourt, loadingRig, drawLoading } from './loading'
+import { teams } from './teams'
+import { castingYard, baysPC } from './casting'
+import { buildOperations, operationsPaving, returnWing, serviceWing } from './operations'
+import { grcCourt, grcEnvelope, drawGRC } from './grc'
+import { makeSlidingGate } from './sliding'
+import { entryPath, buildDrive, drawDrive, drivePoint, cabinBlocked } from './drive'
+import {
+  AX,
+  AZ,
+  R as adminAngle,
+  S as adminScale,
+  toRoom,
+  toSite,
+  inService,
+  addService,
+  addAdminDetails,
+  addOperationsGate,
+  drawAdminPlan,
+} from './admin'
+import { buildFence, drawFencePlan, fenceRuns, stepsX, stepsZ, stepsLift } from './boundary'
+import { buildPlant, plantRoutes, chambers } from './plant'
+import { frontRoutes, buildFront, belts } from './front'
+import { adminX, buildEast, eastWings, eastBays, eastTrailers, eastRoutes } from './east'
+import { buildFactories, serviceTrees, factoryRoutes, annexes, factories } from './factories'
+import { stock, bays as bayCenters, mobilePads } from './stock'
 import { readPreference, savePreference } from './preferences'
 import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -8,6 +34,14 @@ import { $, all } from './ui'
 
 export async function startScene(): Promise<void> {
   const mark = document.querySelector<HTMLImageElement>('#title img')!
+  // Fetch alongside geometry. First-frame shader compilation can block the UI thread.
+  let live = true,
+    lightingReady = false,
+    reading: Conditions | null = null,
+    pending: AbortController | null = null,
+    nextPoll = 0,
+    unavailable = false
+  void refreshWeather()
   const startupFiles = Promise.all([
     inflate('equipment'),
     loadController(),
@@ -126,19 +160,109 @@ export async function startScene(): Promise<void> {
   function slab(x: number, z: number, w: number, d: number, col: number, h = 0.08) {
     box(x, h / 2 - 0.2, z, w, h + 0.4, d, col, 'concrete')
   }
-  box(300, -1, 250, 10200, 2, 10200, 0xe5caa7, 'ground')
-  slab(221, 313, 315, 392, 0xc7bdae)
+  // Tiling the ground keeps very large clipped triangles from hiding the
+  // driveway and stop line in low-angle software WebGL views.
+  const groundPlane = new T.PlaneGeometry(1, 1, 64, 64).rotateX(-Math.PI / 2)
+  box(300, 0, 250, 10200, 1, 10200, 0xe5caa7, 'ground', groundPlane)
+  slab(189.5, 313, 251, 392, 0xc7bdae)
+  slab(347, 317.5, 64, 383, 0xc7bdae)
   slab(232, 86, 166, 85, 0xcabfac)
-  slab(462, 251, 168, 122, 0xc3baaa)
-  slab(576, 243, 81, 133, 0xc8bfaf)
-  box(625, 0, 240, 103, 0.1, 137, 0xcabcab, 'concrete', cube, 0, -0.55)
+  // The two reference views face opposite ways. Use the labeled plan as +Z down.
+  // Anchor the irregular eastern service lot to the same vertices in 3D and on the map.
+  const eastLot = [
+    [379, 190],
+    [531, 190],
+    [615, 150],
+    [678, 244],
+    [698, 279],
+    [704, 310],
+    [701, 324],
+    [690, 333],
+    [675, 335],
+    [634, 314],
+    [379, 314],
+  ]
+  const eastShape = new T.Shape(eastLot.map(([x, z]) => new T.Vector2(x, -z)))
+  const apron = new T.ShapeGeometry(eastShape)
+  const tex = apron.attributes.uv
+  for (let i = 0; i < tex.count; i++) tex.setXY(i, tex.getX(i) / 55, tex.getY(i) / 55)
+  const surface = new T.Mesh(
+    apron,
+    new T.MeshStandardMaterial({ map: mats.concrete.map, color: 0xc3b6a4, roughness: 0.91 }),
+  )
+  surface.rotation.x = -Math.PI / 2
+  surface.position.y = 0.08
+  surface.receiveShadow = true
+  scene.add(surface)
+  function access(x, z, u, v, width) {
+    const angle = Math.atan2(z - v, u - x),
+      len = Math.hypot(u - x, v - z)
+    box((x + u) / 2, 0.08, (z + v) / 2, len, 0.12, width, 0x94938f, 'concrete', cube, 0, angle)
+    for (let i = 3; i < len; i += 7)
+      box(x + ((u - x) * i) / len, 0.147, z + ((v - z) * i) / len, 3, 0.012, 0.13, cream, 'plain', cube, 0, angle)
+  }
+  // Service vehicles and parked transport racks follow the stripes of the east apron.
+  function serviceRack(x, z, angle, loaded) {
+    const c = Math.cos(angle),
+      s = Math.sin(angle)
+    function piece(u, y, v, w, h, d, color, geo = cube, rx = 0) {
+      const previous = obstacles.length
+      box(x + u * c + v * s, y, z - u * s + v * c, w, h, d, color, 'plain', geo, rx, angle)
+      obstacles.length = previous
+    }
+    for (let i = -8; i <= 8; i += 2) block(x + i * c, z - i * s, 2.85, 2.85)
+    piece(0, 1.18, 0, 18, 0.5, 3.75, dark)
+    piece(0, 1.5, 0, 18.3, 0.16, 3.84, 0x9e8773)
+    for (const side of [-1, 1]) {
+      piece(0, 1.31, side * 1.91, 18, 0.28, 0.09, 0xad482d)
+      for (let i = -8; i <= 8; i += 2) piece(i, 1.3, side * 1.97, 1, 0.16, 0.06, cream)
+      for (const i of [-7.55, -6, -4.45]) {
+        // Wheel faces use a common axle direction.
+        const wx = x + i * c + side * 1.65 * s,
+          wz = z - i * s + side * 1.65 * c
+        const prev = obstacles.length
+        box(wx, 0.9, wz, 1.32, 0.51, 1.32, 0x27282b, 'plain', cyl, Math.PI / 2, 0, -angle)
+        box(
+          wx + side * 0.272 * s,
+          0.9,
+          wz + side * 0.272 * c,
+          0.76,
+          0.09,
+          0.76,
+          silver,
+          'plain',
+          cyl,
+          Math.PI / 2,
+          0,
+          -angle,
+        )
+        obstacles.length = prev
+      }
+      piece(5, 0.68, side * 1.39, 0.24, 1.08, 0.25, steel)
+    }
+    if (loaded) {
+      for (let j = 0; j < 3; j++) piece(0, 1.92 + j * 0.64, 0, 16, 0.56, 3.57, 0xe1ddd2)
+      for (const q of [-5, 5]) piece(q, 3.5, 0, 0.14, 0.05, 3.61, 0xd58739)
+    }
+  }
+  for (const { x, z, angle, loaded } of eastTrailers) {
+    box(x, 0.132, z, 22, 0.1, 5.4, 0xb8ab98, 'concrete', cube, 0, angle)
+    serviceRack(x, z, angle, loaded)
+  }
+  // Public road along the oblique outer boundary of the staging lot.
+  access(529, 0, 735, 303, 16.4)
   for (let z of [530, 551, -18, 0]) {
     slab(300, z, 2500, 17, 0x686b71, 0.16)
-    for (let i = -300; i < 1050; i += 13) box(i, 0.095, z, 6, 0.03, 0.22, cream)
+    for (let i = -300; i < 1050; i += 13) if (i < 174 || i > 215) box(i, 0.169, z, 6, 0.015, 0.22, cream)
   }
   for (let x of [40, 21, 735]) slab(x, 250, 16, 1400, 0x6e6b68, 0.125)
-  for (let x of [105, 180, 221, 368]) slab(x, 313, 12, 391, 0x93908a, 0.2)
-  for (let z of [134, 303, 468]) slab(220, z, 311, 11, 0x93908b, 0.24)
+  slab(368, 317.5, 11, 382, 0xaaa497, 0.2)
+  slab(105, 355.5, 10, 102, 0xa8a396, 0.2)
+  access(105, 404, 99.5, 434, 4.5)
+  access(99.5, 434, 101, 455, 4.5)
+  access(101, 455, 116, 468, 5)
+
+  slab(220, 468, 311, 11, 0xa9a59c, 0.18)
   for (let i = 0; i < 230; i++) {
     let x = rand() * 2100 - 750,
       z = rand() * 1700 - 600
@@ -149,7 +273,8 @@ export async function startScene(): Promise<void> {
   function hall(x, z, w, d, h, n) {
     let span = w / n
     const openBay = x === 142 && z === 242
-    if (!openBay) box(x, h / 2, z, w, h, d, 0xd5d1c6, 'metal')
+    const customRoof = openBay || (x === 248 && z === 257)
+    if (!openBay) box(x, h / 2, z, w, h, d, x === 405 && z === 373 ? 0x879fac : 0xd5d1c6, 'metal')
     else {
       for (let side of [-1, 1]) box(x + side * 25.9, 8.5, z, 0.28, 17, 96, 0xd2cbba, 'metal')
       box(142, 8.5, 289.8, 52, 17, 0.37, 0x837867, 'metal')
@@ -167,21 +292,23 @@ export async function startScene(): Promise<void> {
     for (let i = 0; i < n; i++) {
       let a = x - w / 2 + span * (i + 0.5)
       for (let side of [-1, 1]) {
-        box(
-          a + (side * span) / 4,
-          h + span * 0.025,
-          z,
-          span / 2 + 0.7,
-          0.48,
-          d + 1.6,
-          pick([white, cream, 0xe2e1dc]),
-          'metal',
-          cube,
-          0,
-          0,
-          -side * 0.1,
-        )
-        box(a + side * span * 0.3, h + span * 0.02 + 0.32, z, 1.3, 0.15, d - 3, 0xb4bec1)
+        if (!customRoof) {
+          box(
+            a + (side * span) / 4,
+            h + span * 0.025,
+            z,
+            span / 2 + 0.7,
+            0.48,
+            d + 1.6,
+            pick([white, cream, 0xe2e1dc]),
+            'metal',
+            cube,
+            0,
+            0,
+            -side * 0.1,
+          )
+          box(a + side * span * 0.3, h + span * 0.02 + 0.32, z, 1.3, 0.15, d - 3, 0xb4bec1)
+        }
         let f = z + side * (d / 2 + 0.12)
         if (openBay && side === -1) continue
         box(a, h * 0.35, f, span * 0.64, h * 0.7, 0.4, 0x373938)
@@ -190,6 +317,7 @@ export async function startScene(): Promise<void> {
         box(a, h * 0.89, f, span * 0.85, 1.55, 0.45, glass)
         for (let j = -4; j <= 4; j++) box(a + span * j * 0.1, h * 0.89, f + side * 0.28, 0.19, 1.65, 0.2, cream)
       }
+      if (customRoof) continue
       box(a, h + span * 0.05 + 0.3, z, 0.8, 0.45, d + 2, cream)
       for (let j = -d / 2 + 9; j < d / 2; j += 19) box(a, h + span * 0.05 + 0.8, z + j, 2, 1.3, 6, 0xaaa99f)
     }
@@ -200,7 +328,7 @@ export async function startScene(): Promise<void> {
       for (let j = -d / 2; j <= d / 2; j += 8) box(a + side * 0.26, h * 0.5, z + j, 0.36, h, 0.44, cream)
     }
   }
-  hall(248, 257, 26, 45, 17, 1)
+
   function stacks(x, z, n, m) {
     for (let i = 0; i < n; i++)
       for (let j = 0; j < m; j++) {
@@ -209,7 +337,7 @@ export async function startScene(): Promise<void> {
         if (rand() < 0.12) continue
         let count = 2 + Math.floor(rand() * 6),
           c = pick([0xd9d6ce, 0xc6c4c0, 0xe5dfd7, 0xc1bfbb])
-        if (z === 218 && i === 1) continue // leave the Operations approach clear
+        if ((z === 150 && j < 6) || z === 218 || z === 222 || z === 104) continue // leave the Operations approach clear
         for (let k = 0; k < count; k++) {
           box(X, 0.55 + k * 0.87, Z, 13, 0.72, 4.5, c, 'concrete')
           for (let s of [-4, 4]) box(X + s, 0.965 + k * 0.87, Z, 0.4, 0.17, 4.22, 0x89725a)
@@ -217,14 +345,10 @@ export async function startScene(): Promise<void> {
       }
   }
 
-  stacks(77, 157, 2, 23)
-  stacks(80, 318, 2, 21)
-  stacks(124, 324, 3, 21)
-  stacks(193, 150, 2, 24)
   stacks(248, 104, 4, 4)
   stacks(503, 222, 2, 14)
   stacks(398, 218, 4, 2)
-  stacks(311, 252, 3, 7)
+
   const plantData = []
   function tree(x, z) {
     // Advance the original seeded sequence to keep the rest of the site unchanged.
@@ -236,10 +360,19 @@ export async function startScene(): Promise<void> {
     block(x, z, 0.82, 0.82)
   }
   for (let i = 0; i < 16; i++) {
-    tree(176, 365 + i * 6)
-    tree(213, 365 + i * 5.75)
-    tree(223 + i * 8, 475.76)
-    tree(75 + i * 6, 119)
+    for (let n = 0; n < 3 * 54; n++) rand() // Keep distant vegetation unchanged
+    tree(74 + i * 5.22, 119)
+  }
+  for (const [x, z, scale] of belts) {
+    plantData.push({
+      name: 'Shade',
+      x,
+      z,
+      width: scale,
+      yScale: scale * (0.94 + 0.09 * Math.cos(x + z)),
+      angle: (x * 0.9 + z * 3.12) % 6.28,
+    })
+    block(x, z, 0.94, 0.94)
   }
   // Preserve the site's random stream while C++ controls the parking rows.
   for (let i = 0; i < 77; i++)
@@ -261,39 +394,37 @@ export async function startScene(): Promise<void> {
     for (let s of [-1, 1])
       for (let j of [-1, 1]) box(x + s * 1.9, 0.79, z + j * 7, 1.6, 0.44, 1.6, 0x222324, 'plain', cyl, 0, 0, 1.57)
   }
-  for (let x of [180, 221, 552])
-    for (let z of [176, 340, 418]) if (x != 552 || z == 340) vehicle(x, x == 552 ? 270 : z)
-  for (let [x, z, w, d] of [
-    [66, 314, 1, 394],
-    [379, 410, 1, 196],
-    [122, 508, 112, 1],
-    [294, 508, 166, 1],
-    [232, 45, 165, 1],
-    [403, 313, 46, 1],
-    [495, 313, 94, 1],
+  for (const [x, z] of [
+    [83, 233],
+    [349, 200],
+    [658, 280],
   ])
-    box(x, 1.6, z, w, 3.2, d, cream, 'concrete')
+    vehicle(x, z)
+  // Use the same open runs for fences, walk collisions and both maps.
+  buildFence((...args) => {
+    const before = obstacles.length
+    box(...args)
+    obstacles.length = before
+  }, block)
   for (let x = 80; x < 380; x += 35) {
     if (x === 185 || x === 220) continue
     box(x, 6, 475, 0.22, 12, 0.22, steel)
     box(x, 12, 475, 3, 0.25, 0.7, dark)
   }
 
-  for (let x of [98, 111, 174, 186, 215, 227, 362, 374]) {
-    for (let z = 150; z < 465; z += 7) if (Math.abs(z - 303) > 6) box(x, 0.14, z, 0.23, 0.025, 6, 0xe1be73)
+  for (let x of [362, 374]) {
+    for (let z = 150; z < 298; z += 7) if (Math.abs(z - 303) > 6) box(x, 0.14, z, 0.23, 0.025, 6, 0xe1be73)
   }
-  for (let z of [298, 308]) for (let x = 72; x < 373; x += 7) box(x, 0.155, z, 4, 0.02, 0.25, white)
+
   for (let z of [475, 501])
     for (let i = 0; i < 144; i++) {
       let x = 75 + i * 2
       if (x < 179 || x > 210) box(x, 0.27, z, 2, 0.42, 0.5, i % 2 ? dark : 0xf2bf55)
     }
   for (let z of [510, 521]) slab(194, z, 22, 14, 0x8c8a85, 0.2)
-  slab(548, 283, 11, 56, 0x969590, 0.22)
-  slab(492, 307, 105, 9, 0x969590, 0.23)
   for (let i = 0; i < 12; i++) {
-    tree(610, 226 + i * 7)
-    tree(394 + i * 7, 193)
+    tree(152.5 + Math.cos(i) * 0.56, 55 + i * 5.6)
+    tree(544 + i * 5.45, 173 - i * 2.6)
   }
   for (let i = 0; i < 14; i++) {
     let x = i * 92 - 306
@@ -352,17 +483,169 @@ export async function startScene(): Promise<void> {
     block(x, z, 0.92, 0.92)
   }
   for (let x = 74; x < 376; x += 14) {
-    if (x < 177 || x > 213) palm(x, 504, 7 + rand() * 5)
+    if (x < 177 || x > 213) palm(x, 502.4, 7 + rand() * 5)
   }
   for (let i = 0; i < 6; i++) {
-    palm(i === 1 ? 168 : i === 2 ? 172 : 164 + i * 16, 476, 10)
-    palm(589 + [-18.25, -12.55, -6.72, 6.72, 12.55, 18.25][i], 303, i === 2 || i === 3 ? 15.5 : 10)
+    palm([132, 144, 164, 217, 235, 257][i], 475.34, 10)
+    palm(182 + [-18.25, -12.55, -6.72, 6.72, 12.55, 18.25][i], 436, i === 2 || i === 3 ? 15.5 : 10)
   }
-  for (let z of [153, 287, 332, 389, 401])
-    for (let x of [99, 228, 360]) {
+  for (let z of [127, 287, 332, 389, 401])
+    for (let x of z === 127 ? [90, 230, 359] : z === 287 ? [90, 374] : [99, 228, 373]) {
       box(x, 6, z, 0.25, 12, 0.25, steel, 'plain', cyl)
       box(x, 12, z, 3, 0.2, 0.74, dark)
     }
+  // Roof extensions visible on the aerial. Keep the walkable main halls intact.
+  function officeWing(x, z, w, d, h, plant = true) {
+    box(x, h / 2, z, w, h, d, 0xdcd6c7, 'concrete')
+    box(x, h + 0.18, z, w + 0.56, 0.36, d + 0.56, 0xc6c1b6, 'concrete')
+    for (const side of [-1, 1]) {
+      box(x + (side * w) / 2, h + 0.48, z, 0.23, 0.48, d, cream)
+      box(x, h + 0.48, z + (side * d) / 2, w, 0.48, 0.23, cream)
+      for (let j = 2; j < d - 1; j += 3.12)
+        for (let y = 2.52; y < h - 1; y += 3.86)
+          box(x + side * (w / 2 + 0.05), y, z - d / 2 + j, 0.15, 1.86, 2.27, glass)
+      for (let k = 2; k < w - 1; k += 3.12)
+        box(x - w / 2 + k, 2.52, z + side * (d / 2 + 0.04), 2.22, 1.86, 0.13, glass)
+    }
+    if (plant)
+      for (let j = 0; j < 3; j++) {
+        box(x - 3 + j * 3, h + 1, z - 2, 2, 1.33, 3.14, cream, 'metal')
+        for (const dz of [-0.7, 0.7]) box(x - 3 + j * 3, h + 1.7, z - 2 + dz, 1.13, 0.12, 1.13, steel, 'plain', cyl)
+      }
+  }
+  officeWing(182, 390.25, 22, 32.5, 7.7, false)
+  for (const [l, t, w, d, h] of eastWings) officeWing(l + w / 2, t + d / 2, w, d, h, false)
+  for (const [x, z] of serviceTrees) tree(x, z)
+  buildFactories(scene, box, mats, block)
+  buildEast(box, cyl, block)
+  operationsPaving(box, cyl)
+  for (const [x, z, scale] of [
+    [494.65, 260.6, 1.07],
+    [492, 261.53, 1.13],
+  ]) {
+    plantData.push({ name: 'Shade', x, z, width: scale, yScale: scale, angle: z })
+    block(x, z, 0.76, 0.76)
+  }
+  addService((...args) => {
+    const n = obstacles.length
+    box(...args)
+    obstacles.length = n
+  })
+  buildFront(box, cyl)
+  buildPlant(scene, box, cyl)
+  loadingCourt(scene, box, block, cyl)
+  // Retain the trees on the unmarked open side of the truck lot.
+  {
+    const [x, z] = eastLot[2],
+      [u, v] = eastLot[3]
+    const n = Math.ceil(Math.hypot(u - x, v - z) / 5)
+    for (let j = 1; j < n; j += 3) {
+      if (j === 1) tree(...drivePoint(82, 17.4))
+      else tree(x + ((j + 0.5) * (u - x)) / n - 6.4, z + ((j + 0.5) * (v - z)) / n + 3.2)
+    }
+  }
+  // Narrow planted beds and the shared access lane above the parking row.
+  const greenAngle = Math.atan2(40, 84)
+  for (let i = 0; i < 6; i++) {
+    const x = 549 + i * 9.2,
+      z = 171.3 - i * 4.38
+    box(x, 0.06, z, 9.9, 0.11, 11.2, 0xa39774, 'concrete', cube, 0, greenAngle)
+    box(x, 0.127, z, 9.15, 0.08, 10.6, [0x809047, 0x67713c, 0x859252][i % 3], 'concrete', cube, 0, greenAngle)
+    for (const j of [-1, 1])
+      box(x + j * 2.2, 0.18, z - j * 1.05, 0.065, 0.09, 10.4, 0x9b9b6e, 'plain', cube, 0, greenAngle)
+  }
+  for (let j = 0; j < 4; j++)
+    for (let k = 0; k < 8; k++) {
+      const x = 548 + 5.45 * k + j * 2.3 + Math.cos(k),
+        z = 151 - k * 3.15 - j * 5.3 + 0.94 * Math.sin(j + 3 * k)
+      const scale = 1.32 + 0.19 * Math.cos(k * 4 + j)
+      plantData.push({ name: 'Shade', x, z, width: scale, yScale: scale * 0.93, angle: j * 1.21 + k * 2.34 })
+      block(x, z, 0.86, 0.86)
+    }
+  // Exterior service approach ends at the north face of the wall, as in the
+  // photo. The driveway into the yard uses the opening to its south.
+  const driveAngle = Math.atan2(34, 26)
+  box(518.3, 0.122, 166, 43, 0.049, 12.1, 0xa19a8f, 'concrete', cube, 0, -driveAngle)
+  for (const side of [-1, 1])
+    box(518.3 - side * 1.7, 0.15, 166 + side * 1.3, 43, 0.02, 0.61, 0x928d87, 'concrete', cube, 0, -driveAngle)
+  for (const [x, z, w, d, h] of [
+    [480, 169, 18, 29, 6],
+    [500, 177, 12, 14, 4.7],
+    [469, 180, 9, 9, 4.4],
+  ]) {
+    box(x, h / 2, z, w, h, d, 0xb9b1a6, 'metal')
+    box(x, h + 0.11, z, w + 0.43, 0.32, d + 0.43, 0xcec9bd, 'sheet')
+    for (let k = -1; k <= 1; k++) box(x + k * w * 0.32, h + 0.33, z, 0.13, 0.16, d + 0.48, 0x93928e)
+  }
+
+  // The neighboring works are visible beyond Operations, outside the site.
+  slab(458, 151, 148, 71, 0xc6bba6)
+  slab(500, 99, 102, 30, 0xc5b395)
+
+  for (const [x, z, w, d, h] of [
+    [388, 153, 13, 65, 7],
+    [425, 138, 59, 14, 6],
+    [460, 158, 17, 23, 7],
+
+    [425, 98, 95, 12, 8],
+  ]) {
+    box(x, h / 2, z, w, h, d, 0xb1aca6, 'metal')
+    box(x, h + 0.19, z, w + 0.77, 0.43, d + 0.61, 0xbec1be, 'sheet')
+    box(x, h * 0.57, z + d * 0.5, w * 0.62, h * 0.78, 0.17, 0x514f4c)
+    for (let u = 2; u < w; u += 4.68) box(x - w / 2 + u, h + 0.45, z, 0.08, 0.11, d, 0x9b9d9b)
+  }
+  for (const x of [408, 420, 432, 444]) {
+    box(x, 4.79, 154, 10.9, 9.44, 10.9, 0xc1c0b9, 'metal', cyl)
+    box(x, 9.54, 154, 11.2, 0.29, 11.2, 0xc8c2ac, 'plain', cyl)
+    box(x, 9.9, 154, 2.3, 0.48, 2.3, 0x777467, 'plain', cyl)
+    box(x, 5.43, 154, 11, 0.66, 11, 0xc0a275, 'plain', cyl)
+    for (const z of [163, 172, 180]) {
+      box(x, 2.63, z, 7.62, 5, 5, 0x82776b, 'metal')
+      box(x, 5.2, z, 8.34, 0.4, 5.56, 0xb4aaa0)
+      for (const a of [-2, 2]) box(x + a, 6, z, 2.78, 1.51, 2.78, 0x9e9d98, 'plain', cyl)
+    }
+    for (const height of [5.7, 6.25, 6.8]) box(x - 4, height, 171, 0.42, 0.39, 24, 0xb68547)
+  }
+  for (const x of [402, 430, 458, 485, 516]) {
+    box(x, 1, 119, 18, 1.8, 4, steel)
+    for (const dx of [-7, 0, 7]) box(x + dx, 2, 119, 5.6, 0.67, 4, 0xc9bcac)
+  }
+  for (const x of [501, 513, 525, 537]) {
+    box(x, 2, 108, 8, 3.9, 6, 0xaaaa9c, 'concrete')
+    for (let k = 0; k < 4; k++) box(x, 4.14, 105.9 + k * 1.38, 7.9, 0.3, 0.57, 0x645b51)
+  }
+  // Unlabeled adjacent sheds and pallet yard outside the site perimeter.
+  slab(487, 412, 210, 187, 0xb9b1a3)
+  hall(405, 373, 36, 94, 12, 2)
+  for (let j = 0; j < 10; j++) {
+    const z = 331 + j * 9.3
+    box(423.39, 8.57, z, 0.19, 3.18, 9.45, 0x879fac, 'metal')
+    for (let k = 0; k < 3; k++) {
+      box(423.53, 8.49, z - 2.78 + k * 2.79, 0.13, 2.18, 2.63, 0xc9cac5)
+      box(423.62, 8.5, z - 2.78 + k * 2.79, 0.13, 1.89, 2.37, 0x535c60)
+    }
+  }
+  hall(556, 384, 39, 81, 11, 2)
+  hall(420, 441, 36, 22, 8, 1)
+  hall(551, 441, 45, 22, 8, 2)
+  for (let i = 0; i < 10; i++)
+    for (let j = 0; j < 13; j++) {
+      if (i === 4 || j === 5 || (i * 3 + j * 7) % 13 === 0) continue
+      const x = 431 + 10.5 * i,
+        z = 327 + 7 * j
+      box(x, 1.34, z, 8, 2.5, 5, [0xb0a89a, 0xc8bdaf, 0xb1b6b2, 0x958d82][(i + j) % 4], 'concrete')
+      for (let n = -2; n <= 2; n++) box(x + 1.58 * n, 2.99, z, 1.49, 0.48, 4.96, 0xbdb7ab, 'concrete')
+      for (let k = -1; k <= 1; k++) box(x + k * 2.6, 2.74, z, 2.45, 0.45, 5, 0xbeb9af, 'concrete')
+    }
+  for (let i = 0; i < 22; i++) tree(390 + i * 9, 475)
+  // Industrial storage beyond the west boundary in the wider aerial.
+  slab(-53, 305, 120, 352, 0xafa89d)
+  hall(-56, 230, 108, 136, 15, 4)
+  hall(-67, 390, 75, 169, 13, 3)
+  for (let z = 315; z < 462; z += 7) {
+    for (let k = 0; k < 4; k++) box(-14, 0.58 + k * 0.68, z, 18, 0.58, 5.7, 0xc0bdb8, 'concrete')
+  }
+  for (let i = 0; i < 13; i++) tree(68, 127 + 6 * i)
   // Use the same original bilingual mark for all UI and sign faces.
   const [coreGeometry, motion] = await startupFiles
   window.startupStatus = 'Preparing the 3D view…'
@@ -440,6 +723,11 @@ export async function startScene(): Promise<void> {
     }
     return new T.Mesh(new T.PlaneGeometry(w, h), signMaterials.get(key))
   }
+  const factoryNames = {
+    hollowcore: 'Hollowcore factory',
+    precast: 'Precast factory',
+    grc: 'GRC factory',
+  } as const
   function sign(x, y, z, text, w, h, angle = 0) {
     const face = board(text, w, h)
     face.rotation.y = angle
@@ -459,10 +747,16 @@ export async function startScene(): Promise<void> {
       angle,
     )
   }
-  sign(290, 17.34, 235.53, 'Precast', 29, 4.85)
-  sign(437, 13.64, 307.1, 'GRC', 22, 3.94)
+  const atGate = obstacles.length
+  const gateBlocked = addOperationsGate(box, cyl, sign)
+  buildDrive(scene, box, mats.concrete, sign)
+  const sliding = makeSlidingGate(box, cube, cyl)
+  scene.add(sliding.root)
+  obstacles.length = atGate
 
-  for (let x of [82, 318]) {
+  sign(437, 13.64, 307.1, factoryNames.grc, 22, 3.94)
+
+  for (let x of [82, 324]) {
     for (let z of [107, 115])
       for (let j = 0; j < 3; j++)
         box(x, 1.7 + j * 3.3, z, 14, 3.2, 3.3, pick([0x923b2f, 0x365b6e, 0x577780]), 'metal')
@@ -641,7 +935,7 @@ export async function startScene(): Promise<void> {
       planPtr + 48 * i,
       12,
     )
-    const hq = i >= 120
+    const hq = z < 450
     const bay = {
       i,
       x,
@@ -659,9 +953,9 @@ export async function startScene(): Promise<void> {
       hq,
       side: row ? -1 : 1,
       id: hq
-        ? 'H' + String(i - 119).padStart(2, '0')
-        : 'ABCD'[row * 2 + (i % 60 >= 24 ? 1 : 0)] +
-          String(1 + (i % 60) - (i % 60 >= 24 ? 24 : 0)).padStart(2, '0'),
+        ? 'H' + String(i - bayCount + 11).padStart(2, '0')
+        : 'ABCD'[row * 2 + (x > 194 ? 1 : 0)] +
+          String(1 + Math.round((x - (x > 194 ? 217 : row ? 152 : 128)) / 4)).padStart(2, '0'),
     }
     lot.push(bay)
     if (kind >= 0) block(cx, cz, width * 2, len * 2)
@@ -669,8 +963,8 @@ export async function startScene(): Promise<void> {
   }
   const lotY = 0.269
   for (const [x1, x2] of [
-    [69, 178],
-    [211, 378],
+    [124, 178],
+    [211, 265],
   ]) {
     const mid = (x1 + x2) / 2
     box(mid, 0.154, 488, x2 - x1, 0.222, 25.5, 0x6b6a68, 'concrete')
@@ -687,7 +981,7 @@ export async function startScene(): Promise<void> {
           box(x + dir * 0.701, 0.28, z + s * 0.286, 1.071, 0.014, 0.186, white, 'plain', cube, 0, s * dir * 0.585)
       }
   }
-  for (const x of [124, 265, 317]) {
+  for (const x of [124, 265]) {
     for (let j = 0; j < 25; j++) box(x, 0.281, 476.46 + j * 0.973, 3.32, 0.018, 0.419, 0xe7e4d8)
     for (const s of [-1, 1]) {
       box(x + 1.826 * s, 0.279, 488, 0.091, 0.02, 24.66, 0xffc044)
@@ -697,21 +991,45 @@ export async function startScene(): Promise<void> {
       }
     }
   }
-  // Open headquarters forecourt. The L-shaped approach continues the yard road
-  // beyond X=548. Keep the central pedestrian route level through the parking row.
-  {
-    const asphalt = 0x706e6b,
+  // Keep local equipment dimensions and transforms intact. Translate every new
+  // static instance, independent mesh and walk collider by the same site offset.
+  function placeAssembly(dx: number, dz: number, build: () => void) {
+    const start = scene.children.length,
+      first = obstacles.length
+    const counts = new Map(Object.entries(batch).map(([key, b]) => [key, b.items.length]))
+    build()
+    for (const child of scene.children.slice(start)) {
+      child.position.x += dx
+      child.position.z += dz
+    }
+    for (const [key, bucket] of Object.entries(batch)) {
+      for (const [matrix] of bucket.items.slice(counts.get(key) ?? 0)) {
+        matrix.elements[12] += dx
+        matrix.elements[14] += dz
+      }
+    }
+    for (const rect of obstacles.slice(first)) {
+      rect[0] += dx
+      rect[1] += dx
+      rect[2] += dz
+      rect[3] += dz
+    }
+  }
+  // Entry forecourt at Headquarters. Keep the truck crossing south of the car park.
+  placeAssembly(-407, 133, () => {
+    const asphalt = 0x847d73,
       paint = 0xf4f1e5,
       amber = 0xeeb540
     const pavement = (x1, x2, z1, z2) =>
       box((x1 + x2) / 2, 0.154, (z1 + z2) / 2, x2 - x1, 0.222, z2 - z1, asphalt, 'concrete')
-    pavement(548, 565, 302.6, 311.5)
-    pavement(555, 565, 311.5, 321.5)
-    pavement(565, 617, 305.45, 321.5)
+    pavement(564, 614, 305.45, 321.5)
+    pavement(613.9, 621, 313, 321.5)
+    pavement(564, 571, 313, 330)
+    pavement(609, 621, 313, 330)
     // Narrow paved edge around the turning space and a contrasting kerb.
-    box(586, 0.106, 321.89, 62, 0.208, 0.78, 0xb2a99b, 'concrete')
-    for (let k = 0; k < 31; k++) box(556 + 2 * k, 0.293, 321.5, 2, 0.235, 0.29, k % 2 ? dark : amber)
-    for (let k = 0; k < 8; k++) box(616.97, 0.293, 306.47 + 2 * k, 0.28, 0.235, 2, k % 2 ? dark : amber)
+    box(589, 0.106, 321.89, 38, 0.208, 0.78, 0xb2a99b, 'concrete')
+    for (let k = 0; k < 19; k++) box(571 + 2 * k, 0.293, 321.5, 2, 0.235, 0.29, k % 2 ? dark : amber)
+
     for (const x of [576, 602]) {
       for (let j = 0; j < 10; j++) box(x - 9 + j * 2, 0.31, 305.48, 2, 0.264, 0.28, j % 2 ? dark : amber)
       for (let j = 0; j < 4; j++) box(x - 8 + j * 5, 0.278, 317.27, 2.63, 0.014, 0.099, paint)
@@ -737,7 +1055,7 @@ export async function startScene(): Promise<void> {
         box(x, 1.491, z, 0.217, 0.074, 0.217, silver, 'plain', cyl)
       }
     }
-  }
+  })
   function instanced(geometry, material, items, transform, shadows = true) {
     const batch = new T.InstancedMesh(geometry, material, items.length)
     const o = new T.Object3D()
@@ -778,7 +1096,8 @@ export async function startScene(): Promise<void> {
   }
   for (const b of lot) {
     box(b.x - 1.998, 0.277, b.z, 0.086, 0.016, 7.25, 0xe2e2de)
-    if (b.hq ? (b.i - 120) % 5 === 4 : b.i % 12 === 11) box(b.x + 2, 0.277, b.z, 0.086, 0.016, 7.25, 0xe2e2de)
+    if (b.hq ? (b.i - (bayCount - 10)) % 5 === 4 : [11, 23, 29, 41].includes(b.i))
+      box(b.x + 2, 0.277, b.z, 0.086, 0.016, 7.25, 0xe2e2de)
     box(b.x, 0.277, b.z - b.side * 3.591, 4, 0.016, 0.103, 0xe2e2de)
     for (const s of [-1, 1]) box(b.x + s * 1.74, 0.277, b.z + b.side * 3.578, 0.521, 0.018, 0.102, white)
   }
@@ -860,6 +1179,23 @@ export async function startScene(): Promise<void> {
     (b) => [new T.Matrix4().makeRotationY(b.row * Math.PI).setPosition(b.x, lotY + 4.225, b.z + 3.755 * b.side)],
   )
   const parked = lot.filter((b) => b.kind >= 0)
+  // Reuse the Blender car meshes, their wheel shadows and plate atlas.
+  const visitorCars = parked.slice()
+  for (const [i, { x: cx, z: cz, angle, filled, kind, col }] of eastBays.entries()) {
+    if (!filled) continue
+    const car =
+      (kind !== undefined ? visitorCars.find((c) => c.kind === kind) : null) ??
+      visitorCars[(i * 7 + 4) % visitorCars.length]
+    parked.push({
+      ...car,
+      hq: false,
+      i: lot.length + i,
+      cx,
+      cz,
+      angle: kind !== undefined ? angle : angle + (i % 4 === 1 ? Math.PI : 0) + 0.013 * Math.sin(i * 0.91),
+      col: col ?? [0, 4, 1, 2, 0, 4, 8, 0, 6, 0, 5, 0, 2][i % 13],
+    })
+  }
   lotLabels(
     parked,
     0.603,
@@ -989,6 +1325,17 @@ export async function startScene(): Promise<void> {
     m.customProgramCacheKey = () => (glass ? 'solar-glass' : 'parking-paint')
     return m
   }
+  // Replay a single approach in the driveway close-ups. Share the existing
+  // pickup mesh and paint probes, including the tire contact shadow.
+  const drivewayMotion = group(scene),
+    pickup = group(drivewayMotion)
+  pickup.visible = false
+  let driveStart = 0
+  const roadShadow = new T.Mesh(patch, contact(0.86, 9))
+  roadShadow.rotation.x = -Math.PI / 2
+  roadShadow.position.y = 0.026
+  roadShadow.scale.set(3.7, 8.26, 1)
+  pickup.add(roadShadow)
   for (const hq of [false, true]) {
     const env = hq ? hqProbe : probe
     const enamel = carFinish(false, env),
@@ -1001,6 +1348,12 @@ export async function startScene(): Promise<void> {
         ['Glass', glazing],
         ['Trim', satin],
       ]) {
+        if (!hq && model === 'CrewCab') {
+          const piece = new T.Mesh(lib[model + part], material as T.Material)
+          piece.receiveShadow = true
+          piece.castShadow = !software
+          pickup.add(piece)
+        }
         instanced(lib[model + part], material, cars, (o, b, batch, j) => {
           o.position.set(b.cx, lotY, b.cz)
           o.rotation.y = b.angle
@@ -1071,11 +1424,6 @@ export async function startScene(): Promise<void> {
       for (let k of [-1, 1]) box(x, 0.19 + i * 0.51, z + k * 5 * scale, 2.51, 0.105, 0.18, 0x795d41)
     }
   }
-  for (let x of [122, 129, 155, 162]) {
-    part3('Silo', scene, x, 0, 295).rotation.y = (x > 142 ? 1 : -1) * Math.PI * 0.5
-    block(x, 295, 6, 6)
-  }
-
   // The open-ended Hollowcore bays have exposed red steel posts and bridge rails.
   hall(142, 242, 52, 96, 17, 2)
   for (let x of [116, 142, 168]) {
@@ -1102,60 +1450,154 @@ export async function startScene(): Promise<void> {
   for (let x of [129, 155.9]) for (let s of [-1, 1]) box(x + s * 2.12, 0.23, 166, 0.17, 0.29, 56, steel)
   part3('Extruder', scene, 155.9, 0.25, 177).rotation.y = Math.PI
   block(155.9, 177, 5, 7)
-  sign(142.8, 16.9, 291, 'Hollowcore', 18, 4.14)
+  sign(142.8, 16.9, 291, factoryNames.hollowcore, 18, 4.14)
   for (let s of [-1, 1]) {
-    for (let x of [122, 129, 155, 162]) bar(x, 29, 293, x + s * 2, 29, 291, 0.15, steel)
     box(142 + s * 21, 9, 290.8, 0.8, 18, 0.71, steel)
   }
-  for (let x of [105, 112, 169, 177]) {
+  for (let x of [95, 115, 169, 184]) {
     box(x, 4.52, 289, 0.25, 9, 0.25, silver)
     box(x, 9, 289, 1.12, 0.35, 0.44, steel)
   }
   // Clear the crane runways and use several precast profiles from the yard photos.
-  for (let x of [230, 286, 298, 354]) {
+  const railCenters = bayCenters.flatMap((x) => [x - 28, x + 28])
+  box(147, 0.115, 335, 17, 0.07, 35.8, 0xb6aa99, 'concrete')
+  box(118, 0.115, 430, 34, 0.07, 38, 0xb6aa99, 'concrete')
+  for (const [x, z, d] of [[156, 384, 28]]) {
+    box(x, 0.139, z, 5.2, 0.116, d, 0x988f82, 'concrete')
+    for (const side of [-1, 1]) box(x + side * 2.28, 0.202, z, 0.094, 0.01, d - 0.28, 0xf2c651)
+  }
+  for (let x of railCenters) {
     box(x, 0.18, 382, 0.72, 0.23, 145, 0x5f5b58)
     box(x, 0.31, 382, 0.24, 0.19, 145, silver)
     for (let z = 311; z < 455; z += 2.5) box(x, 0.195, z, 1.21, 0.11, 0.22, steel)
   }
-  for (let x of [258, 326]) {
-    for (let j = 0; j < 7; j++) {
-      let z = 320 + j * 20
-      if (j >= 4) continue
-      for (let k of [-1, 0, 1]) {
-        let a = x + k * 16.1,
-          kind = (j + 2 * k + (x === 326 ? 2 : 0) + 7) % 5
-        if (kind === 0) {
-          for (let l = -1; l <= 1; l++) pile(a + l * 3, z, 3 + Math.floor(rand() * 6), 0.91)
-        } else if (kind === 1 || kind === 3) {
-          const color = pick([0xf6ede1, 0xe5d5c1, 0xd7d3cc, 0xe2dac8])
-          for (let i = -3; i <= 3; i++) {
-            let y = 2.4 + rand() * 0.4,
-              h = y * 2
-            let u = a + i * 1.72
-            if (i % 3 === 0) {
-              for (let side of [-1, 1]) box(u, y, z + side * 4, 0.55, h, 3.94, color, 'concrete')
-              for (let side of [1, -1]) box(u, y + side * (y - 0.45), z, 0.55, 0.9, 4.16, color, 'concrete')
-            } else box(u, y, z, 0.53, h, 12, color, 'concrete')
-            for (let s of [-1, 1]) box(u, 0.6, z + s * 4, 1.43, 1.16, 0.56, 0xabaaa3)
+  // Individual stacks are instanced in the existing spatial cells. Use one
+  // collision rectangle per bundle, including for open window frames.
+  const precastTints = [0xfffdf6, 0xe0d6c1, 0xfff8ec, 0xf8f8fc, 0xc1bfbb, 0xe8e5e0]
+  const formTints = [0x5d727d, 0x965f43, 0x417896, 0x786458, 0x8a7664, 0x4e6574]
+  for (const { x, z, w, d, kind, n, tint, offset } of stock) {
+    const first = obstacles.length,
+      col = precastTints[tint]
+    const y0 = z > 402 && x > 230 ? 0.187 : 0.107
+    box(x, y0 - 0.012, z, w + 0.43, 0.024, d + 0.41, 0x736b60)
+    const foot = (y: number, h: number, span: number, depth: number) => {
+      for (const sign of [-1, 1]) box(x + sign * span * 0.346, y + h * 0.5, z, 0.24, h, depth, 0x896747)
+    }
+    if (kind === 'wall' || kind === 'column' || kind === 'form') {
+      const form = kind === 'form',
+        wall = kind === 'wall',
+        lanes = Math.max(2, Math.floor(w / (wall ? 1.12 : form ? 2.28 : 1.56)))
+      for (const side of [-1, 1]) box(x, 0.32, z + side * d * 0.36, w, 0.45, 0.43, steel)
+      for (let j = 0; j < lanes; j++) {
+        const span = w / lanes,
+          u = x - w / 2 + span * (j + 0.5)
+        const length = d * (0.86 + 0.135 * Math.abs(Math.sin(j + offset * 5)))
+        if (form) {
+          const c = formTints[(j % 3 === 0 ? tint + 1 : tint) % 6]
+          box(u, 0.95, z, span * 0.91, 1.16, length, c, 'metal')
+          box(u, 1.54, z, span * 0.72, 0.053, length - 0.32, 0x564b42)
+          if ((tint + j) % 4 === 0) {
+            box(u, 1.72, z, span * 0.94, 0.35, length * 0.91, tint % 2 ? 0x2c7799 : 0x436990, 'metal')
+            for (const side of [-1, 1]) box(u, 1.925, z + side * length * 0.28, span * 0.95, 0.08, 0.14, 0xcaa673)
+          } else {
+            for (let k = -2; k <= 2; k++) box(u, 1.62, z + length * k * 0.195, span * 0.94, 0.16, 0.16, 0x99765e)
+            for (const side of [-1, 1]) box(u + side * span * 0.35, 1.75, z, 0.12, 0.19, length, 0x995733)
           }
+        } else if (wall) {
+          const h = 3.8 + n * 0.31 + 0.22 * Math.sin(j * 4)
+          box(u, h / 2 + 0.47, z, 0.59, h, length, col, 'concrete')
+          for (const side of [-1, 1]) box(u, h + 0.5, z + side * length * 0.32, 0.21, 0.08, 0.29, steel)
         } else {
-          for (let row = -1; row <= 1; row++) {
-            let n = 3 + Math.floor(rand() * 4)
-            for (let i = 0; i < n; i++) {
-              let b = z + row * 4.65
-              box(a, 0.55 + i * 0.89, b, 13, 0.75, 3.94, pick([0xdbd8d2, 0xcac8c1, 0xe0dbd3]), 'concrete')
-              for (let s of [-1, 1]) box(a + 4.8 * s, 0.99 + i * 0.89, b, 0.24, 0.15, 3.9, 0x856f52)
-            }
+          for (let k = 0; k < Math.ceil(n * 0.65); k++) {
+            box(u, 1.03 + k * 1.14, z, span * 0.89, 1.01, length, col, 'concrete')
+            if (k)
+              for (const side of [-1, 1])
+                box(u, 0.464 + k * 1.14, z + side * length * 0.35, span * 0.84, 0.148, 0.24, 0x81684c)
           }
         }
       }
+    } else if (kind === 'plank') {
+      const lanes = Math.max(2, Math.round(w / 2.34)),
+        step = w / lanes
+      for (let j = 0; j < lanes; j++) {
+        const a = x + step * (j + 0.5 - lanes / 2),
+          count = n + (j % 3)
+        for (let k = 0; k < count; k++) {
+          box(a, 0.49 + k * 0.56, z, step - 0.11, 0.452, d, col, 'concrete')
+          for (const side of [-1, 1])
+            box(a, 0.207 + k * 0.56, z + side * d * 0.34, step - 0.15, 0.115, 0.21, 0x856745)
+        }
+      }
+    } else {
+      const count = n + (offset > 0.65 ? 1 : 0),
+        h = 0.48 + offset * 0.32,
+        rim = w * (0.14 + offset * 0.18),
+        web = d * 0.21
+      for (let j = 0; j < count; j++) {
+        const y = y0 + j * (h + 0.145)
+        foot(y, 0.145, w, d - 0.12)
+        const center = y + 0.145 + h * 0.5,
+          u = x + 0.06 * Math.sin(j + offset)
+        if (kind === 'frame') {
+          for (const s of [-1, 1]) {
+            box(u + s * (w - rim) * 0.5, center, z, rim, h, d, col, 'concrete')
+            box(u, center, z + s * (d - web) * 0.5, w - rim * 2, h, web, col, 'concrete')
+          }
+        } else box(u, center, z, w, h, d, col, 'concrete')
+      }
+      const top = y0 + count * (h + 0.145)
+      for (const s of [-1, 1])
+        for (const k of [-1, 1]) box(x + s * w * 0.395, top + 0.014, z + k * d * 0.381, 0.19, 0.049, 0.21, 0x716f6a)
+      if (kind === 'panel' && offset > 0.56 && w > 5 && z < 440) {
+        const deck = top + 0.15
+        for (const side of [-1, 1]) box(x + side * w * 0.27, top + 0.075, z, 0.18, 0.15, d * 0.89, 0x957552)
+        const qty = 1 + (tint % 3)
+        for (let j = 0; j < qty; j++) {
+          const span = (d * 0.68) / qty,
+            dz = z + span * (j - (qty - 1) / 2)
+          box(x, deck + 0.28, dz, w * 0.74, 0.56, span - 0.12, 0xf7f6f3, 'concrete')
+          for (const side of [-1, 1]) box(x + side * w * 0.226, deck + 0.57, dz, 0.18, 0.04, 0.18, 0x777672)
+        }
+      } else if (offset > 0.54)
+        for (const s of [-1, 1]) box(x + s * w * 0.38, top + 0.074, z, 0.18, 0.15, d * 0.89, 0x947754)
+      if (n % 2 === 0)
+        box(x + w * 0.28, top - h * 0.48, z + d * 0.5 + 0.01, 0.7, 0.23, 0.05, tint % 2 ? 0xac4932 : 0x467089)
     }
+    obstacles.length = first
+    block(x, z, w, d)
   }
-  // South loading aisles under gantries 03 and 06. Keep both rails accessible.
-  for (const x of [258, 326]) {
-    box(x, 0.131, 428, 53.5, 0.106, 52.4, 0xa19b90, 'concrete')
+  // Dusty cross lane and low-sheen wheel paths visible between precast runs.
+  const yardLanes = [
+    [164, 360],
+    [187, 354],
+    [215, 337],
+    [237, 323],
+    [265, 328],
+    [290, 334],
+    [357, 340],
+    [368, 340],
+  ]
+  for (let i = 1; i < yardLanes.length; i++) {
+    const [x, z] = yardLanes[i - 1],
+      [u, v] = yardLanes[i]
+    const angle = Math.atan2(z - v, u - x),
+      length = Math.hypot(u - x, v - z)
+    box((x + u) / 2, 0.096, (z + v) / 2, length + 0.6, 0.045, 6.25, 0x978e7f, 'concrete', cube, 0, angle)
+  }
+  for (const x of [...bayCenters.flatMap((x) => [x - 13, x + 11]), 105, 368]) {
+    const mainRoad = x === 105 || x === 180 || x === 221 || x === 368
+    const depth = mainRoad ? (x === 105 ? 98 : 136) : 93
+    const start = 309
+    const surface = mainRoad ? (x === 105 || x === 368 ? 0.203 : 0.14) : 0.124
+    if (!mainRoad) box(x, 0.1, start + depth / 2, 6.25, 0.045, depth, 0x999389, 'concrete')
+    for (const side of [-1, 1])
+      box(x + side * 1.58, surface + 0.004, start + depth / 2, 0.61, 0.008, depth, 0x827e76, 'concrete')
+  }
+  // One rail-mounted gantry per loading aisle. The yard footprint stays unchanged.
+  for (const x of bayCenters) {
+    box(x, 0.131, 428, 53.5, 0.106, 52.4, 0xaba494, 'concrete')
     for (const dx of [-13, 11]) {
-      box(x + dx, 0.179, 431, 10, 0.037, 46, 0x87847f, 'concrete')
+      box(x + dx, 0.179, 431, 8.6, 0.037, 46, 0x9b978e, 'concrete')
       for (let edge of [-4.1, 4.1]) box(x + dx + edge, 0.205, 432, 0.16, 0.017, 42, 0xf2c651)
     }
     // Leave room for the inside wheels as the trailer follows the loaded turn.
@@ -1169,15 +1611,36 @@ export async function startScene(): Promise<void> {
     pile(x, 435, 3, 0.49)
     for (let k of [-1, 1])
       for (let j = 0; j < 2; j++) box(x, 0.195, 435 + k * 5.48 + j * 0.42, 6.5, 0.025, 0.168, 0xf3ba4a)
-    for (let dx of [-21, 19]) for (let z of [419, 430, 441]) pile(x + dx, z, 5, 0.49)
+    for (const dx of [-4.4, -1.42, 1.54]) pile(x + dx, 441.65, 4, 0.38)
+    pile(x - 4.4, 423.3, 5, 0.49)
+    // Curved wheel marks along the actual 12 m radius turn.
+    for (const offset of [-1.6, 1.6])
+      for (let j = 0; j < 24; j++) {
+        const t = (Math.PI * (j + 0.5)) / 24,
+          radius = 12 + offset
+        box(
+          x - 1 - radius * Math.cos(t),
+          0.201,
+          420 - radius * Math.sin(t),
+          0.53,
+          0.014,
+          radius * 0.135,
+          0x999388,
+          'concrete',
+          cube,
+          0,
+          -t,
+        )
+      }
     box(x - 13, 0.221, 419, 7.89, 0.027, 0.344, white)
     for (let i = 0; i < 7; i++) {
       let z = 423 + i * 2.66
       for (let k of [-1, 1]) box(x - 13 + k * 3.2, 0.22, z, 0.15, 0.019, 1.35, cream)
     }
-    const n = x === 258 ? '03' : '06'
-    box(x - 5.55, 1.85, 442, 0.123, 3.58, 0.123, steel)
-    sign(x - 5.55, 3.22, 442.135, 'Bay ' + n, 5.49, 1.22)
+    const n = x === 258 ? '01' : '02'
+    const signZ = 442
+    box(x - 5.55, 1.85, signZ, 0.123, 3.58, 0.123, steel)
+    sign(x - 5.55, 3.22, signZ + 0.135, 'Bay ' + n, 5.49, 1.22)
     for (let s of [-1, 1])
       for (let z of [425.5, 439]) {
         const u = x - 13 + s * 4.12
@@ -1237,23 +1700,30 @@ export async function startScene(): Promise<void> {
   fixed(0, 10.31, 0, 2.3, 0.94, 0.96, 0xf9b229)
 
   const ropeMaterial = new T.MeshStandardMaterial({ color: 0x222323 })
-  for (let i = 0; i < 6; i++) {
+  const staff = teams(part3)
+  const yardMachines = group()
+  // The same spreader and slab datum are used by both types of crane.
+  function spreader(lift: T.Group) {
+    part3('YardSpreader', lift)
+    return [-1, 1].map((k) => {
+      const jaw = part3('YardGrip', lift)
+      jaw.rotation.y = k > 0 ? 0 : Math.PI
+      return jaw
+    })
+  }
+  function grip(hoist, amount: number, twist = 0) {
+    hoist.lift.rotation.y = twist
+    hoist.jaws.forEach((jaw, k) => (jaw.position.x = (k ? 1 : -1) * (1.741 - 0.357 * amount)))
+  }
+  for (let i = 0; i < 2; i++) {
     let body = group(),
       carriage = group(body),
       lift = group(carriage)
-    body.position.x = i < 3 ? 258 : 326
+    body.position.x = bayCenters[i]
     placard('RECAFCO   •   0' + (i + 1), -18.35, 20.24, 1.91, 11, 2.49, body)
     part3('Gantry', body)
     part3('Trolley', carriage)
-    const jaws = []
-    if (i % 3 === 2) {
-      part3('YardSpreader', lift)
-      for (const k of [-1, 1]) {
-        const jaw = part3('YardGrip', lift)
-        jaw.rotation.y = k > 0 ? 0 : Math.PI
-        jaws.push(jaw)
-      }
-    } else part3('LiftingBeam', lift)
+    const jaws = spreader(lift)
     const ropes = []
     for (let s of [-1, 1])
       for (let j of [-1, 1]) {
@@ -1262,9 +1732,120 @@ export async function startScene(): Promise<void> {
         carriage.add(rope)
         ropes.push(rope)
       }
-    if (i % 3 === 0)
-      for (let k = 0; k < 2; k++) part3('Hollowcore', lift, 0, -2.7 + k * 0.46, 0).rotation.y = Math.PI / 2
     gantries.push({ body, carriage, lift, ropes, jaws })
+  }
+
+  const vehicleContact = contact(0.74, 19)
+  function footprint(parent, x, y, z, w, d) {
+    const m = new T.Mesh(patch, vehicleContact)
+    m.rotation.x = -Math.PI / 2
+    m.position.set(x, y, z)
+    m.scale.set(w, d, 1)
+    parent.add(m)
+    return m
+  }
+  function mobileCrane(name: string, x: number, z: number, floor: number) {
+    part3('RoadCarrier', scene, x, floor, z)
+    block(x, z + 0.97, 3.86, 12.3)
+    footprint(scene, x, floor + 0.012, z + 1, 6, 17)
+    for (const dz of [-4.19, 4.34]) {
+      block(x, z + dz, 11.4, 1.45)
+      for (const s of [-1, 1]) footprint(scene, x + s * 4.88, floor + 0.014, z + dz, 2.6, 2.3)
+    }
+    const pivot = group(yardMachines)
+    pivot.position.set(x, floor + 2.5, z)
+    part3(name + 'House', pivot)
+    placard('RECAFCO', 0, 1.36, -3.7, 2.67, 0.754, pivot, true)
+    const boom = part3(name + 'Boom', pivot, 0, 1, 0)
+    const lift = group(yardMachines),
+      jaws = spreader(lift)
+    const cables = [-1, 1].map((s) => {
+      const line = new T.Mesh(cyl, ropeMaterial)
+      line.position.x = s * 0.173
+      pivot.add(line)
+      return line
+    })
+    const ram = group(pivot)
+    ram.position.set(0, 0.27, 2.32)
+    const sleeve = new T.Mesh(cyl, new T.MeshStandardMaterial({ color: 0x363c47 }))
+    const rod = new T.Mesh(cyl, new T.MeshStandardMaterial({ color: 0xc7cbd1, metalness: 0.32 }))
+    ram.add(sleeve, rod)
+    sleeve.scale.set(0.436, 3.23, 0.436)
+    sleeve.position.y = 1.615
+    // Inverse kinematics at the sheave, with a vertical fall to the swivel.
+    function pose(X: number, Y: number, Z: number, closure: number, twist = 0) {
+      const dx = X - x,
+        dz = Z - z,
+        radius = Math.hypot(dx, dz)
+      const rise = Math.sqrt(33 * 33 - radius * radius)
+      pivot.rotation.y = Math.atan2(dx, dz)
+      boom.rotation.x = -Math.atan2(rise, radius)
+      const dy = 0.73 + (6.1 * rise) / 33,
+        reach = (6.1 * radius) / 33 - 2.32
+      ram.rotation.x = Math.atan2(reach, dy)
+      const length = Math.hypot(dy, reach)
+      rod.scale.set(0.283, length - 3, 0.283)
+      rod.position.y = (length + 3) / 2
+      const drop = pivot.position.y + 1 + rise - Y
+      for (const line of cables) {
+        line.scale.set(0.061, drop, 0.061)
+        line.position.y = 1 + rise - drop / 2
+        line.position.z = radius
+      }
+      lift.position.set(X, Y, Z)
+      grip({ lift, jaws }, closure, twist)
+    }
+    return { pivot, boom, lift, jaws, pose }
+  }
+  const mobileLifts = mobilePads.map((pad, i) => {
+    const crane = mobileCrane(i ? 'Gold' : 'Rose', pad.x, pad.z, 0.15)
+    const slab = part3('Hollowcore', yardMachines)
+    slab.scale.z = 0.49
+    for (const [x, z] of [pad.from, pad.to]) {
+      for (const side of [-1, 1]) box(x, 0.45, z + side * 2.48, 2.74, 0.6, 0.394, 0x87613f)
+    }
+    return { crane, slab, offset: i ? 21 : 8 }
+  })
+  const forklifts = (['z', 'x'] as const).map((axis, k) => {
+    const x = k ? 226.4 : 156
+    const root = group(yardMachines)
+    root.position.set(x, k ? 0.15 : 0.197, k ? 306 : 0)
+    if (k) root.rotation.y = Math.PI / 2
+    part3('ForkTruck' + k, root)
+    staff.add(root, 'drive', 0, 0, 0, 0, k ? 1 : 0, k)
+    footprint(root, 0, 0.022, 0, 3.15, 5.1)
+    const wheels = []
+    for (const s of [-1, 1])
+      for (const z of [-1.125, 0.98]) {
+        wheels.push(part3('LiftTyre', root, s * 0.82, 0.452, z))
+        footprint(root, s * 0.82, 0.014, z, 1.12, 1.56)
+      }
+    const carriage = part3('ForkSlide', root)
+    const pallet = part3('BlockPallet', yardMachines, x)
+    const shade = footprint(yardMachines, x, 0.214, 0, 2.8, 2.54)
+    if (k) {
+      pallet.rotation.y = Math.PI / 2
+      shade.position.y = 0.17
+    }
+    return { root, carriage, wheels, pallet, shade, axis }
+  })
+  const serviceCrane = loadingRig(scene, yardMachines, part3, block, footprint)
+  function yardCycle(p: Float32Array) {
+    serviceCrane.pose(p)
+    for (const { crane, slab, offset: n } of mobileLifts) {
+      crane.pose(p[n], p[n + 4], p[n + 1], p[n + 3])
+      slab.position.set(p[n], p[n + 2], p[n + 1])
+    }
+    forklifts.forEach(({ root, carriage, wheels, pallet, shade, axis }, i) => {
+      const n = 13 + 4 * i
+      root.position[axis] = p[n]
+      carriage.position.y = p[n + 1]
+      pallet.position.copy(root.position)
+      pallet.position[axis] = p[n + 2]
+      pallet.position.y += p[n + 3]
+      shade.position.set(pallet.position.x, shade.position.y, pallet.position.z)
+      for (const wheel of wheels) wheel.rotation.x = p[n] / 0.452
+    })
   }
   // Interior production lines. Distances are diagram units, including the walkways.
   interface Shop {
@@ -1280,12 +1861,12 @@ export async function startScene(): Promise<void> {
   }
   const shops: Shop[] = [
     {
-      name: 'Precast',
+      name: factoryNames.precast,
       x: 290,
       f: 235,
       w: 110,
       d: 92,
-      h: 20,
+      h: 14.4,
       step: 20,
       stations: [
         [
@@ -1315,7 +1896,7 @@ export async function startScene(): Promise<void> {
       ],
     },
     {
-      name: 'GRC',
+      name: factoryNames.grc,
       x: 437,
       f: 306.5,
       w: 105,
@@ -1352,7 +1933,7 @@ export async function startScene(): Promise<void> {
   ]
   mats.lamp = new T.MeshBasicMaterial()
   const shopMotion = group(),
-    cycles = []
+    cycles = [staff.update]
   const iron = 0x39434a,
     orange = 0xe89517,
     ochre = 0xf7ba32,
@@ -1411,77 +1992,89 @@ export async function startScene(): Promise<void> {
     box(x, 0.163, z, 5.9, 0.009, d, 0x61756f, 'concrete')
     for (let s of [-1, 1]) {
       box(x + s * 3, 0.175, z, 0.17, 0.02, d, ochre)
-      box(x + s * W, h / 2, z, 0.38, h, d, cream, 'metal')
-      box(x + s * (W - 0.22), 2.85, z, 0.32, 5.7, d, base, 'concrete')
-      box(x + (s * (W + 7)) / 2, h / 2, f, W - 7, h, 0.32, cream, 'metal')
-      box(x + (s * (W + 7)) / 2, 2, f + 0.14, W - 7, 4, 0.33, base, 'concrete')
-      box(x + s * W * 0.51, h * 0.7, f + 0.19, W - 0.3, 2.1, 0.1, 0xd7b66c)
-      box(x + s * 7, 5.6, f, 0.62, 11.2, 0.7, col)
-      for (let k = 0; k < 6; k++) box(x + s * 7, 0.46 + k * 0.41, f + 0.36, 0.64, 0.41, 0.11, k % 2 ? dark : ochre)
+      if (!g || s < 0) box(x + s * W, h / 2, z, 0.38, h, d, cream, 'metal')
+      if (!g || s < 0) box(x + s * (W - 0.22), 2.85, z, 0.32, 5.7, d, base, 'concrete')
+      if (g) {
+        box(x + (s * (W + 7)) / 2, h / 2, f, W - 7, h, 0.32, cream, 'metal')
+        box(x + (s * (W + 7)) / 2, 2, f + 0.14, W - 7, 4, 0.33, base, 'concrete')
+        box(x + s * W * 0.51, h * 0.7, f + 0.19, W - 0.3, 2.1, 0.1, 0xd7b66c)
+        box(x + s * 7, 5.6, f, 0.62, 11.2, 0.7, col)
+        for (let k = 0; k < 6; k++)
+          box(x + s * 7, 0.46 + k * 0.41, f + 0.36, 0.64, 0.41, 0.11, k % 2 ? dark : ochre)
+      }
       box(x + s * span * 0.5, h - 5, z, 0.55, 0.94, d, iron)
       box(x + s * span * 0.5, h - 4.5, z, 0.23, 0.13, d, silver)
-      for (let j = 0; j < 7; j++) {
-        box(x + s * (W - 0.3), h - 4, back + 7 + (j * d) / 7, 0.15, 2.2, 6, 0xdcefff, 'lamp')
-        for (let k of [-1, 0, 1])
-          box(x + s * (W - 0.42), h - 4, back + 7 + (j * d) / 7 + k * 1.52, 0.16, 2.4, 0.1, steel)
-      }
+      if (!g || s < 0)
+        for (let j = 0; j < 7; j++) {
+          box(x + s * (W - 0.3), h - 4, back + 7 + (j * d) / 7, 0.15, 2.2, 6, 0xdcefff, 'lamp')
+          for (let k of [-1, 0, 1])
+            box(x + s * (W - 0.42), h - 4, back + 7 + (j * d) / 7 + k * 1.52, 0.16, 2.4, 0.1, steel)
+        }
     }
     for (let i = 6; i < d; i += 7)
       for (let s of [-1, 1]) box(x + s * 0.54, 0.183, f - i, 1.4, 0.012, 0.19, cream, 'plain', cube, 0, -s * 0.52)
-    box(x, h / 2, back, w, h, 0.4, cream, 'metal')
-    box(x, 3, back + 0.25, w, 6, 0.37, base, 'concrete')
-    box(x, (h + 10) / 2, f, 14, h - 10, 0.37, cream, 'metal')
-    box(x, 10.1, f, 15, 0.45, 0.82, iron)
-    label(name + '   /   Production', x, 7.6, back + 0.32, 15.5, 2.5)
-    for (let a of [-1, 0, 1]) {
-      let X = x + span * a
-      for (let s of [-1, 1]) {
-        box(X + s * span * 0.25, h + 0.72, z, span / 2 + 0.4, 0.35, d + 1.2, cream, 'metal', cube, 0, 0, -s * 0.084)
-        for (let n = 1; n <= 5; n++) {
-          let u = (n * span) / 11
-          box(X + s * u, h + 0.99 - u * 0.084, z, 0.14, 0.32, d, iron)
-        }
-        for (let j = 5; j < d; j += 11) {
-          box(X + s * 8, h + 0.51, f - j, 4, 0.16, 3.6, 0xeefbff, 'lamp', cube, 0, 0, -s * 0.084)
-          box(X + s * 8, h + 1.23, f - j, 4, 0.14, 3.6, 0xa9bfcd, 'metal', cube, 0, 0, -s * 0.084)
-        }
-      }
-      for (let j = 0; j <= 8; j++) {
-        let Z = f - (d * j) / 8
-        box(X, h - 2, Z, span, 0.28, 0.26, col)
-        for (let i = 0; i < 16; i++) {
-          let l = -span * 0.5 + (i * span) / 16,
-            q = l + span / 16
-          bar(
-            X + l,
-            i % 2 ? h + 0.94 - Math.abs(l) * 0.084 : h - 2,
-            Z,
-            X + q,
-            i % 2 ? h - 2 : h + 0.94 - Math.abs(q) * 0.084,
-            Z,
-            0.14,
-            col,
-          )
-        }
-        for (let s of [-1, 1]) {
-          let b = X + (s * span) / 2
-          if (a === 0 || a === s) {
-            box(b, h / 2, Z, 0.68, h, 0.43, col)
-            for (let v of [-1, 1]) box(b + v * 0.33, h / 2, Z, 0.12, h, 0.83, col)
-            box(b, 1.05, Z, 1.12, 2.1, 1.17, base, 'concrete')
-            for (let k = 0; k < 5; k++) box(b, 2.35 + k * 0.34, Z, 0.88, 0.34, 0.86, k % 2 ? dark : ochre)
-            shade(b, Z, 2, 2)
+    if (g) grcEnvelope(box)
+    else {
+      box(x, h / 2, back, w, h, 0.4, cream, 'metal')
+      box(x, 3, back + 0.25, w, 6, 0.37, base, 'concrete')
+    }
+    if (g) box(x, (h + 10) / 2, f, 14, h - 10, 0.37, cream, 'metal')
+    if (g) box(x, 10.1, f, 15, 0.45, 0.82, iron)
+    label(name + '   /   Production', g ? 432 : x, 7.6, back + 0.32, g ? 14 : 15.5, 2.5)
+    if (!g) {
+      for (let z = 144; z < 235; z += 10) {
+        for (let i = 0; i < 4; i++) {
+          const l = baysPC[i],
+            r = baysPC[i + 1],
+            mid = (l + r) / 2
+          if (z < 234) box(l, 7.1, z, 0.37, 14.2, 0.39, steel)
+          for (const u of [l, r]) {
+            bar(u, 14.04, z, mid, 16.28, z, 0.34, iron)
+            if (i > 0) box((mid + u) / 2, 14.27, z, 3.3, 0.1, 0.36, 0xfbf0ca, 'lamp')
           }
-          box(X + s * 7, h - 2.65, Z, 4, 0.15, 0.65, steel)
-          box(X + s * 7, h - 2.77, Z, 3.85, 0.12, 0.58, 0xfff2db, 'lamp')
-          for (let k of [-1, 1]) box(X + s * 7 + k * 1.78, h - 2.32, Z, 0.034, 0.66, 0.034, iron)
         }
       }
     }
+    if (g)
+      for (let a of [-1, 0, 1]) {
+        let X = x + span * a
+        for (let j = 0; j <= 8; j++) {
+          let Z = f - (d * j) / 8
+          box(X, h - 2, Z, span, 0.28, 0.26, col)
+          for (let i = 0; i < 16; i++) {
+            let l = -span * 0.5 + (i * span) / 16,
+              q = l + span / 16
+            bar(
+              X + l,
+              i % 2 ? h + 0.94 - Math.abs(l) * 0.084 : h - 2,
+              Z,
+              X + q,
+              i % 2 ? h - 2 : h + 0.94 - Math.abs(q) * 0.084,
+              Z,
+              0.14,
+              col,
+            )
+          }
+          for (let s of [-1, 1]) {
+            let b = X + (s * span) / 2
+            if ((a === 0 || a === s) && !(g && (b > x + W - 0.5 || (j === 8 && a === 0)))) {
+              box(b, h / 2, Z, 0.68, h, 0.43, col)
+              for (let v of [-1, 1]) box(b + v * 0.33, h / 2, Z, 0.12, h, 0.83, col)
+              box(b, 1.05, Z, 1.12, 2.1, 1.17, base, 'concrete')
+              for (let k = 0; k < 5; k++) box(b, 2.35 + k * 0.34, Z, 0.88, 0.34, 0.86, k % 2 ? dark : ochre)
+              shade(b, Z, 2, 2)
+            }
+            box(X + s * 7, h - 2.65, Z, 4, 0.15, 0.65, steel)
+            box(X + s * 7, h - 2.77, Z, 3.85, 0.12, 0.58, 0xfff2db, 'lamp')
+            for (let k of [-1, 1]) box(X + s * 7 + k * 1.78, h - 2.32, Z, 0.034, 0.66, 0.034, iron)
+          }
+        }
+      }
     // Production tables, racks and stored products in adjacent bays
     for (let j = 0; j < 4; j++) {
       let Z = f - 14 - j * step
       for (let a of [-42, -28, 11, 28, 42]) {
+        if (!g && a === -42) continue
         let X = x + a
         if (Math.abs(a) === 42 || (a === 11 && j % 2)) {
           if (g) {
@@ -1511,8 +2104,11 @@ export async function startScene(): Promise<void> {
           shade(A, B, 3.6, 2.45)
           block(A, B, 2.5, 2.45)
         } else {
-          let person = part3('Operator', scene, A, 0.16, B)
-          person.rotation.y = a > 0 ? -2.45 : 1.44
+          const jobs = g
+            ? (['sample', 'oil', 'roll', 'read'] as const)
+            : (['tighten', 'switch', 'float', 'signal'] as const)
+          staff.add(shopMotion, jobs[j], A, 0.16, B, Math.PI, 1 + ((j + g) % 2))
+          if (j < 3) block(A, B - 1.03, 1.71, 1.04)
           shade(A, B, 1, 0.68)
           block(A, B, 0.52, 0.52)
         }
@@ -1520,8 +2116,8 @@ export async function startScene(): Promise<void> {
       if (j < 3) {
         let A = x - 15.27,
           B = Z + 3.72
-        let person = part3('Operator', scene, A, 0.16, B)
-        person.rotation.y = 2
+        staff.add(shopMotion, j === 0 ? 'switch' : j === 1 ? 'read' : 'signal', A, 0.16, B, Math.PI, (j + 1) % 3)
+        if (!j) block(A, B - 0.82, 0.934, 0.29)
         shade(A, B, 1, 0.75)
         block(A, B, 0.56, 0.5)
       }
@@ -1701,9 +2297,114 @@ export async function startScene(): Promise<void> {
     }
   }
   shops.forEach(workshop)
+  const castMap = mats.concrete.map.clone()
+  castMap.repeat.set(13, 8)
+  castMap.needsUpdate = true
+  mats.castFloor = new T.MeshStandardMaterial({ map: castMap, roughness: 0.96 })
+  // Occlusion of skylight deep in the open sheds. Blend back to the
+  // original work lighting as the visitor enters from the apron.
+  for (const m of [mats.plain, mats.concrete, mats.metal, mats.sheet, equipment]) {
+    m.onBeforeCompile = (shader) => {
+      shader.vertexShader =
+        'varying vec3 vShop;\n' +
+        shader.vertexShader.replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>
+      vec4 pcPoint=vec4(transformed,1.);
+      #ifdef USE_INSTANCING
+      pcPoint=instanceMatrix*pcPoint;
+      #endif
+      vShop=(modelMatrix*pcPoint).xyz;`,
+        )
+      shader.fragmentShader =
+        'varying vec3 vShop;\n' +
+        shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `
+      float pcExtent=mix(235.,274.,1.-smoothstep(260.,262.,vShop.x));
+      float pcInside=smoothstep(235.,236.,vShop.x)*(1.-smoothstep(344.,345.,vShop.x))
+        *smoothstep(141.,143.,vShop.z)*(1.-smoothstep(pcExtent-26.,pcExtent+1.,vShop.z))
+        *(1.-smoothstep(13.7,14.42,vShop.y));
+      outgoingLight*=1.-pcInside*mix(.11,.91,smoothstep(235.,286.,cameraPosition.z));
+      // Warm spill from translucent roof strips across the west bay.
+      float hall=smoothstep(235.,236.,vShop.x)*(1.-smoothstep(261.,265.,vShop.x))
+       *smoothstep(142.,144.,vShop.z)*(1.-smoothstep(228.,238.,vShop.z))*(1.-smoothstep(13.9,14.5,vShop.y));
+      float stripe=abs(fract((vShop.z-149.+.36*(14.-vShop.y))*.1+.5)-.5);
+      float ambient=.58+.42*(1.-smoothstep(.048,.173,stripe))+.17*smoothstep(214.,235.,vShop.z);
+      outgoingLight*=mix(vec3(1.),vec3(1.06,1.,.92)*ambient,hall);
+      if (hall>.0){
+        // Fine aggregate, rubbed metal and dust break up the broad surfaces.
+        vec2 uv=vShop.xz+vShop.y*vec2(.42,.83);
+        vec3 n=fract(vec3(uv.xyx)*vec3(23.1,19.3,17.1));
+        n+=dot(n,n.yzx+33.33);
+        float grain=fract((n.x+n.y)*n.z);
+        float dirt=sin(uv.x*3.+sin(uv.y*3.25))*sin(uv.y*2.74+sin(uv.x*2.));
+        float floorMix=1.-smoothstep(.17,.32,vShop.y);
+        float wear=(grain-.5)*.138+dirt*.067;
+        outgoingLight*=1.+hall*(wear*(1.+floorMix)-.127*floorMix);
+        float green=step(diffuseColor.r*1.45,diffuseColor.g)*step(9.6,vShop.y);
+        outgoingLight+=hall*green*vec3(.039,.178,.083);
+      }
+      
+      #include <opaque_fragment>`,
+        )
+    }
+  }
+  const outdoor = castingYard(
+    scene,
+    shopMotion,
+    (...a) => {
+      const n = obstacles.length
+      box(...a)
+      obstacles.length = n
+    },
+    part3,
+    block,
+    shade,
+    staff,
+  )
+  cycles.push(outdoor.update)
+  // Keep clear of forklift paths, gantry rails and the centre of the loading lanes.
+  for (const [job, X, Y, Z, dir, suit] of [
+    ['read', 242.53, 0.158, 362, -Math.PI / 2, 1],
+    ['signal', 267.43, 0.15, 376, -Math.PI / 2, 0],
+    ['read', 336.48, 0.158, 364, -Math.PI / 2, 2],
+    ['signal', 152.94, 0.197, 389, Math.PI / 2, 1],
+    ['read', 492.7, 0.11, 276.8, 1.2, 1],
+    ['grind', 496, 0.11, 294.35, 0, 2],
+    ['tighten', 504.1, 0.11, 295.16, 0, 1],
+  ] as const) {
+    staff.add(shopMotion, job, X, Y, Z, dir, suit)
+    block(X, Z, 0.59, 0.54)
+    if (job === 'tighten' || job === 'grind') block(X, Z + 1.04, 1.7, 0.93)
+  }
+  const grcStart = obstacles.length
+  const footprints: number[][] = []
+  grcCourt(scene, box, cyl, part3, (x, z, w, d) => footprints.push([x, z, w, d]))
+  // Use one collision box per group of fine details, not each rib and screw.
+  obstacles.length = grcStart
+  for (const [x, z, w, d] of [
+    ...footprints,
+    [492.93, 249.4, 4.53, 18.9],
+    [495.91, 243.9, 1.7, 7],
+    [430, 229, 9, 3],
+    [426, 232.6, 4.5, 0.2],
+    [433, 232.6, 4.5, 0.2],
+    [463, 232.6, 4.5, 0.2],
+    [531.3, 231.88, 25.6, 9.54],
+    [512.73, 204.66, 20.42, 9.03],
+    [533.7, 223, 5.85, 9.2],
+    [532, 261, 13, 21],
+    [537.5, 282, 13, 23],
+    [531.35, 303, 33.41, 11.6],
+  ])
+    block(x, z, w, d)
+  for (let j = 0; j < 3; j++)
+    for (const a of [-1, 1])
+      for (const b of [-1, 1]) block(496 + 8.1 * j + a * 2.14, 295.7 + 0.81 * j + b * 4.65, 1.21, 1.94)
   // Hollowcore is entered from the open stacking apron. Its casting axes run towards +Z.
   shops.push({
-    name: 'Hollowcore',
+    name: factoryNames.hollowcore,
     x: 142,
     w: 52,
     f: 290,
@@ -1896,13 +2597,13 @@ export async function startScene(): Promise<void> {
         box(131.51, 0.791, z + s * 7, 0.195, 1.26, 0.195, ochre, 'plain', cyl)
         box(131.51, 1.127, z + s * 7, 0.208, 0.21, 0.208, iron, 'plain', cyl)
       }
-      let operator = part3('Operator', scene, 125.85, 0.16, z + 4.75)
-      operator.rotation.y = 2.02
-      block(125.85, z + 4.75, 0.63, 0.55)
-      shade(125.85, z + 4.75, 1.1, 0.84)
+      const work = ['switch', 'read', 'check', 'signal'] as const
+      staff.add(hc, work[k], 126.63, 0.16, z + 4.75, Math.PI, k % 3)
+      if (k === 2 || k === 0) block(126.63, z + 3.78, k === 2 ? 1.68 : 0.92, 0.98)
+      block(126.63, z + 4.75, 0.57, 0.48)
     }
     machineSign('RECAFCO', 124, 5.45, 289.48, 9, 1.63)
-    machineSign('RECAFCO    /    HOLLOWCORE', 129, 15.17, 193.69, 17, 2.32)
+    machineSign('RECAFCO    /    HOLLOWCORE FACTORY', 129, 15.17, 193.69, 17, 2.32)
     // Strand anchorage beam and hydraulic jack.
     box(bed, 0.851, 200, 3.87, 1.11, 0.54, 0x535a59)
     for (let x of [133.32, 136.68]) box(x, 0.786, 200, 0.31, 1.201, 0.92, orange)
@@ -2088,37 +2789,40 @@ export async function startScene(): Promise<void> {
   }
   hollowcoreShop()
 
-  // Batching plant – two mirrored feed lines on the south side of Hollowcore.
+  // Coordinates of the batching equipment are local to the original assembly.
+  const plantShift = new V(81, 0, -145)
+  const siloCenters = [136, 142, 148]
+  const siloDepth = 288
   shops.push({
     name: 'Batching',
-    x: 142,
-    w: 65,
-    f: 314,
-    d: 24,
+    x: 142 + plantShift.x,
+    w: 23.8,
+    f: 314 + plantShift.z,
+    d: 29,
     stations: [
       [
         'Conveyor belts',
         'Belts carry sand and stone from the bins to containers that weigh each load.',
         '007',
-        'Aggregate bays and the four silos',
+        'Previous batching plant',
       ],
       [
         'Cement silos',
-        'The tall white silos store dry cement. Turning screws move it to a scale above each mixer.',
+        'Three white silos store dry cement. The middle silo feeds both mixers through separate screw conveyors.',
         '001',
-        'RECAFCO silo bank',
+        'Previous batching plant',
       ],
       [
         'Concrete mixers',
         'Sand, stone, cement and water go into the mixer. Two shafts turn in opposite directions to mix them.',
         '010',
-        'Orange feed hoppers and service deck',
+        'Previous batching plant',
       ],
       [
         'Moving the concrete',
         'The mixer empties into a bucket. The bucket takes the concrete to the casting hall and returns empty.',
         '007',
-        'Batching plant beside Hollowcore',
+        'Previous batching plant',
       ],
     ],
   })
@@ -2130,7 +2834,23 @@ export async function startScene(): Promise<void> {
     batchOffset = 0
   const plantCycles = []
   function batchingPlant() {
-    const clay = 0xd94a19,
+    part3('BatchHouse', scene, 142, 0, 295)
+    block(130.4, 295, 5.6, 7.28)
+    block(110, 295, 5.7, 4.85)
+    for (const side of [-1, 1]) block(119.2, 295 + 1.5 * side, 0.35, 0.35)
+    const enamel = equipment.clone()
+    enamel.color.setRGB(2.07, 2.08, 2.13)
+    enamel.roughness = 0.55
+    for (const X of siloCenters) {
+      const shell = part3('Silo', scene, X, 0, siloDepth)
+      shell.material = enamel
+      shell.scale.set(0.8, 1, 0.8)
+      shell.rotation.y = Math.PI
+      block(X, siloDepth, 4.85, 5.29)
+      bedShadow(X, siloDepth, 5.25, 5.31)
+      box(X, 5.93, siloDepth, 0.806, 1.25, 0.806, steel, 'plain', cyl)
+    }
+    const clay = 0xa34334,
       blue = 0x256389
     const greyMix = new T.MeshStandardMaterial({
       map: mats.concrete.map,
@@ -2243,32 +2963,31 @@ export async function startScene(): Promise<void> {
       })
       return { length, drive }
     }
-    // Floor and visitor lane. Trucks bypass the bins along the outer haul road.
-    for (let j = 0; j < 12; j++)
-      for (let k = 0; k < 4; k++)
+    // Red transfer gallery under the raised control room.
+    belt(new V(110, 7.21, 295), new V(133.5, 7.21, 295), 1.84, 0x9e332a)
+    for (let j = 0; j < 5; j++)
+      for (let k = 0; k < 5; k++)
         box(
-          114.5 + 5 * j,
+          130.1 + 4.5 * j,
           0.139,
-          293 + 5.5 * k,
-          4.973,
+          287.9 + 5.2 * k,
+          4.47,
           0.088,
-          5.47,
-          pick([0xb0a595, 0xb7ae9f, 0xbab3a4]),
+          5.17,
+          pick([0xbab6af, 0xc0bdb7, 0xc5bfb6]),
           'concrete',
         )
-    box(142, 0.26, 303, 60, 0.021, 3.58, 0x63756a, 'concrete')
-    for (let s of [-1, 1]) {
-      box(142, 0.273, 303 + s * 1.83, 60, 0.025, 0.133, ochre)
-      for (let x = 114; x < 172; x += 5)
-        box(x, 0.275, 303 + s * 0.334, 0.96, 0.018, 0.142, white, 'plain', cube, 0, -s * 0.71)
-    }
-    box(142, 0.112, 317.5, 71, 0.124, 6.49, 0x767575, 'concrete')
-    for (let x = 110; x <= 173; x += 6) box(x, 0.182, 317.5, 3, 0.024, 0.116, cream)
-    for (let x = 175; x < 224; x += 1) {
-      let u = (x - 168) / 56,
-        z = 317.5 - 12.5 * u * u * (3 - 2 * u)
-      box(x, 0.119, z, 1.02, 0.12, 6.42, 0x767575, 'concrete')
-    }
+    box(141, 0.26, 303, 23, 0.021, 3.58, 0x8e8e85, 'concrete')
+    for (const side of [-1, 1]) box(141, 0.273, 303 + side * 1.83, 23, 0.025, 0.087, 0xe1c281)
+    // One valve per silo. The central outlet feeds either screw, never both at once.
+    siloCenters.forEach((X, j) => {
+      const hand = at(batchingMotion, X, 6.35, siloDepth - 1.23)
+      part(hand, new T.TorusGeometry(0.33, 0.048, 6, 20), red, 0, 0, 0, 1, 1, 1)
+      for (let k = 0; k < 3; k++) part(hand, cube, red, 0, 0, 0, 0.662, 0.045, 0.052).rotation.z = (k * Math.PI) / 3
+      box(X, 6.34, siloDepth - 0.6, 0.157, 0.157, 1.2, steel)
+      box(X, 6.34, siloDepth - 0.87, 0.47, 0.47, 0.31, clay)
+      plantCycles.push((p) => (hand.rotation.z = 2.08 * p[268 + j]))
+    })
     // Repeated towers, twin drives, pipework and rail buckets.
     for (let i of [0, 1]) {
       const side = i ? 1 : -1,
@@ -2318,19 +3037,15 @@ export async function startScene(): Promise<void> {
       for (let y of [1.34, 3.82, 5.3, 7.51])
         box(x + side * 2.5, y, 296.22, 0.256, 0.125, 0.256, silver, 'plain', cyl)
       for (let s of [-1, 1]) bar(x + s * 0.597, 3.44, 295.7, x + s * 1.639, 4.337, 296.39, 0.142, steel)
-      // Delivery screws from a pair of independently supported silos.
+      // Two enclosed augers per mixer. Each reaches the shared silo and its own outer silo.
       const screws = [],
         cementCloud = []
       for (let k = 0; k < 2; k++) {
-        let X = 142 + side * (13 + 7 * k),
-          Z = 295 + (k ? 4.08 : 0)
-        bedShadow(X, 295, 5.86, 5.97)
-        box(X, 5.93, 295, 0.806, 1.25, 0.806, steel, 'plain', cyl)
-        if (k) link(scene, new V(X, 5.8, 295), new V(X, 5.75, Z), 0.685, clay)
-        let a = new V(X, 5.75, Z),
-          b = new V(x + side * 1.74, 9.24, k ? 298.3 : 295.52),
+        const X = siloCenters[k ? 1 : i * 2]
+        const a = new V(X + (k ? side * 0.32 : 0), 5.75, siloDepth),
+          b = new V(x + (k ? -1 : 1) * side * 1.23, 9.24, 294.51),
           vec = b.clone().sub(a)
-        if (k) link(scene, b, new V(b.x, 9.13, 295.87), 0.56, clay)
+        link(scene, b, new V(x + side * 1.74, 9.13, 295.87), 0.49, steel)
         let shaft = at(batchingMotion, a.x, a.y, a.z)
         shaft.quaternion.setFromUnitVectors(new V(1, 0, 0), vec.clone().normalize())
         let helix = part3('Auger', shaft)
@@ -2368,48 +3083,32 @@ export async function startScene(): Promise<void> {
         for (let j = 0; j < 7; j++)
           part(base, cyl, iron, -1.11 + j * 0.097, 0, 0, 0.676, 0.042, 0.676).rotation.z = Math.PI / 2
         part(base, cube, clay, vec.length() / 2, -0.31, 0, vec.length(), 0.128, 0.526)
-        // Discharge valve and line label at the front of each silo.
-        let hand = at(batchingMotion, X + 1.1, 6.35, 297.29)
-        part(hand, new T.TorusGeometry(0.332, 0.051, 6, 20), red, 0, 0, 0, 1, 1, 1)
-        for (let m = 0; m < 3; m++)
-          part(hand, cube, red, 0, 0, 0, 0.662, 0.045, 0.052).rotation.z = (m * Math.PI) / 3
-        box(X + 1.1, 6.34, 296.16, 0.157, 0.157, 2.4, steel)
-        box(X + 1.1, 6.34, 297.12, 0.47, 0.47, 0.31, clay)
-        label('SILO ' + (i ? 'B' : 'A') + (k + 1), X, 11.89, 298.22, 3.46, 0.79)
-        box(X, 11.91, 297.813, 3.75, 0.96, 0.52, cream)
-        const meter = part(batchingMotion, cube, ochre, X + 1.43, 12.1, 297.902, 0.237, 1, 0.082)
-        box(X + 1.43, 14, 297.839, 0.346, 3.2, 0.109, iron)
-        plantCycles.push((p) => {
-          hand.rotation.z = 2.08 * p[id + 2]
-          meter.scale.y = 2.68 - p[id + 12] * 0.42
-          meter.position.y = 12.51 + meter.scale.y * 0.5
-        })
       }
       box(x + side * 1.75, 9, 295.86, 1.17, 1.32, 1.17, 0xacb4b5, 'plain', cyl)
       box(x + side * 1.75, 8.03, 295.86, 0.39, 0.62, 0.391, silver, 'plain', cyl)
       let powder = stream(line, side * 1.75, 7.76, 0.86, 1.74, 0xe1d4b6, 0.27)
 
       // Bulk bins and collector. Each packet travels through both conveyors to its hopper.
-      let X0 = 142 + side * 23.19,
+      let X0 = 142 + side * 10.45,
         X1 = 142 + side * 2.18
       const lower = belt(new V(X0, 1.33, 310), new V(X1, 1.33, 310), 1.47, clay)
       const upper = belt(new V(X1, 0.887, 309.73), new V(X1, 11.21, 295.28), 1.19, clay)
       const sands = [0xc4a16d, 0xd1b682, 0xb39366],
         gravel = [0x716e6a, 0x504c48, 0x9b9487]
       for (let n = 0; n < 3; n++) {
-        let X = 142 + side * (21 - 6.44 * n),
+        let X = 142 + side * (9.2 - 3.2 * n),
           D = Math.abs(X - X0)
-        part3('AggregateBin', scene, X, 0, 310)
-        block(X, 310, 6.27, 4.58)
-        bedShadow(X, 310, 6.17, 4.37)
+        part3('AggregateBin', scene, X, 0, 310).scale.x = 0.5
+        block(X, 310, 3.12, 4.58)
+        bedShadow(X, 310, 3.14, 4.37)
         let palette = n === 0 ? sands : gravel
-        box(X, 5.41, 310, 5.77, 0.36, 4.03, palette[1], 'concrete')
+        box(X, 5.41, 310, 2.88, 0.36, 4.03, palette[1], 'concrete')
         for (let j = 0; j < 21; j++)
           box(
-            X + rand() * 3.94 - 1.97,
+            X + rand() * 1.94 - 0.97,
             5.57,
             310 + rand() * 2.26 - 1.13,
-            1.54,
+            0.88,
             rand() * 0.79 + 0.71,
             1.47,
             pick(palette),
@@ -2419,7 +3118,7 @@ export async function startScene(): Promise<void> {
             rand(),
           )
         let marker = scene.children.length
-        label(['SAND', 'GRAVEL', 'STONE'][n], X, 4.92, 307.654, 3.86, 0.738, n + 1, true)
+        label(['SAND', 'GRAVEL', 'STONE'][n], X, 4.92, 307.654, 2.53, 0.58, n + 1, true)
         scene.children[marker].rotation.y = Math.PI
         const gate = part(batchingMotion, cube, steel, X, 2.025, 310, 1.38, 0.155, 1.2)
         let falling = grit(batchingMotion, 48, palette, 0.172)
@@ -2465,7 +3164,7 @@ export async function startScene(): Promise<void> {
           gates[k].position.x = (k ? 1 : -1) * (0.339 + 0.654 * p[id + 6])
         }
         spill((pos, v, a, b) => {
-          if (u < 3.55 || u > 9.15) return false
+          if (u < 2.65 || u > 7.46) return false
           let f = (t * 2.05 + v) % 1
           pos.set(X1 + side * f * 1.87 + a * 0.61, 11.36 - f * f * 1.46, 295.29 + b * 0.73)
           return true
@@ -2543,20 +3242,27 @@ export async function startScene(): Promise<void> {
     box(142, 5.22, 292.14, 17.34, 0.231, 1.54, steel)
     for (let x = 133.6; x < 151; x += 1.2) box(x, 5.86, 291.44, 0.083, 1.45, 0.078, ochre)
     for (let x of [137, 147]) placard('RECAFCO', x, 11.86, 297.71, 4.42, 1.04, scene)
-    sign(142, 5.74, 312.51, 'Batching plant', 17.2, 2.95)
-    for (let x of [134, 150]) box(x, 2.9, 312.21, 0.18, 5.8, 0.22, iron)
-    for (let x of [116, 131, 153, 167]) {
-      let worker = part3('Operator', scene, x, 0.187, 299.71)
-      worker.rotation.y = x % 2 ? 2.65 : -1.61
+    sign(142, 6.58, 312.51, 'Batching plant', 10.4, 1.56)
+    sign(142, 6.58, 311.96, 'Batching plant', 10.4, 1.56, Math.PI)
+    for (let x of [137, 147]) box(x, 3.23, 312.21, 0.15, 6.47, 0.2, iron)
+    for (const [x, job, uniform] of [
+      [130, 'sample', 2],
+      [133.4, 'valve', 1],
+      [150.76, 'switch', 0],
+      [144, 'read', 0],
+    ] as const) {
+      staff.add(batchingMotion, job, x, 0.187, 299.71, Math.PI, uniform)
+      if (job !== 'read') block(x, 298.74, job === 'sample' ? 1.7 : 0.95, 1)
       bedShadow(x, 299.71, 1.16, 0.81)
       block(x, 299.71, 0.58, 0.47)
     }
-    for (let x of [116, 119, 125, 132, 152, 159, 166]) {
+    for (let x of [130, 133, 139, 145, 151]) {
       box(x, 0.824, 300.27, 0.191, 1.26, 0.191, ochre, 'plain', cyl)
       box(x, 1.075, 300.27, 0.205, 0.175, 0.205, iron, 'plain', cyl)
     }
   }
-  batchingPlant()
+  placeAssembly(plantShift.x, plantShift.z, batchingPlant)
+  batchingMotion.position.copy(plantShift)
 
   // Maintenance workshop occupies the northern footprint on the company site plan.
   shops.push({
@@ -2711,13 +3417,13 @@ export async function startScene(): Promise<void> {
         }
     }
     for (let s of [-1, 1]) {
-      box(218, 10.736, 80 + s * 6.69, 79.52, 0.317, 13.68, cream, 'metal', cube, s * 0.1)
+      // The ribbed external roof is built with the adjacent service sheds.
       box(218, 10.537, 80 + s * 6.69, 79.52, 0.093, 13.59, 0x686358, 'metal', cube, s * 0.1)
       for (let j = 1; j <= 6; j++) box(218, 10.956 - 0.19 * j, 80 + s * 2 * j, 78.57, 0.193, 0.145, iron)
       for (let j = 0; j < 3; j++)
         box(218, 5.99 + 0.174 * j, 80 + s * 12.236, 77.91, 0.093, 0.093, [0x35638b, 0xb13f2b, steel][j])
     }
-    box(218, 11.479, 80, 79.96, 0.168, 0.648, cream)
+
     // Service stores with belts, pipe blanks, drums and bins on the other side of the aisle.
     for (let i = 0; i < 4; i++) {
       const x = 192 + 17 * i
@@ -2757,8 +3463,16 @@ export async function startScene(): Promise<void> {
       if (i !== 2) {
         let opX = x - (i === 0 ? 5.65 : 4.589),
           opZ = i === 0 ? 79.18 : 75.853
-        let tech = part3('Operator', scene, opX, ground, opZ)
-        tech.rotation.y = i === 0 ? 2.14 : 1.11
+        staff.add(
+          serviceMotion,
+          i === 0 ? 'signal' : i === 1 ? 'switch' : 'read',
+          opX,
+          ground,
+          opZ,
+          i === 0 ? 2.14 : 1.11,
+          i === 0 ? 1 : i === 1 ? 0 : 2,
+        )
+        if (i === 1) block(opX + 0.73, opZ + 0.36, 0.55, 0.96)
         block(opX, opZ, 0.72, 0.68)
         shade(opX, opZ, 1.183, 0.963)
       }
@@ -2844,18 +3558,8 @@ export async function startScene(): Promise<void> {
     box(226, 3.54, 74.483, 2.63, 0.067, 1.578, 0x1b2021)
     box(226, 6.16, 74.381, 0.766, 4.706, 0.766, grey, 'metal', cyl)
     for (let j = 0; j < 20; j++) box(226, 4.054 + j * 0.219, 74.381, 0.798, 0.033, 0.798, iron, 'plain', cyl)
-    const weld = bay(226, 76),
-      welder = part3('Welder', weld, 0, 0, -1.219)
-    const leather = new T.MeshStandardMaterial({ color: 0x835437, roughness: 0.95 })
-    const rounded = new T.SphereGeometry(0.5, 12, 8)
-    const armSets = [-1, 1].map((s) => {
-      const glove = group(weld)
-      part(glove, rounded, leather, 0, 0, 0, 0.179, 0.214, 0.173)
-      for (let i = 0; i < 4; i++)
-        part(glove, rounded, leather, -s * 0.012, 0.066 - 0.044 * i, 0.056, 0.138 - 0.009 * i, 0.054, 0.089)
-      part(glove, rounded, 0x6c422e, -s * 0.047, 0.065, 0.046, 0.084, 0.137, 0.077).rotation.z = s * 0.81
-      return [member(weld, 0.23, 0xaf825d), member(weld, 0.194, 0xa87852), glove, member(weld, 0.219, 0x623c2b)]
-    })
+    const weld = bay(226, 76)
+    staff.add(weld, 'weld', 0, 0, -1.219, 0, 0)
     let torch = member(weld, 0.067, steel),
       handle = member(weld, 0.107, 0x18415c)
     let arc = part(weld, cyl, new T.MeshBasicMaterial({ color: 0xebfbff }), 0, 1.414, -0.1, 0.133, 0.144, 0.135)
@@ -2931,24 +3635,6 @@ export async function startScene(): Promise<void> {
       swarf.instanceMatrix.needsUpdate = true
       const x = (p[113] - 0.5) * 1.758,
         extra = p[115] * 0.23
-      welder.position.x = x * 0.825
-      for (let k of [0, 1]) {
-        const s = k * 2 - 1,
-          [upper, fore, hand, cuff] = armSets[k]
-        let A = new V(welder.position.x + s * 0.349, 1.744, -0.928),
-          B = new V(x + s * 0.091, 1.783 + extra + s * 0.04, -0.338 - s * 0.048)
-        let M = A.clone().lerp(B, 0.5),
-          dir = B.clone().sub(A).normalize()
-        const out = new V(s * 0.55, -1, 0)
-        out.addScaledVector(dir, -dir.dot(out)).normalize()
-        M.addScaledVector(out, Math.sqrt(Math.max(0.006, 0.443 ** 2 - A.distanceToSquared(B) * 0.25)))
-        span(upper, A, M)
-        span(fore, M, B)
-        span(cuff, M.clone().lerp(B, 0.54), M.clone().lerp(B, 0.899))
-        hand.position.copy(B)
-        hand.rotation.x = 0.39
-        hand.rotation.y = -s * 0.39
-      }
       let tip = new V(x, 1.425 + extra, -0.148),
         grip = new V(x, 1.698 + extra, -0.216),
         prev = new V(x, 1.901 + extra, -0.478)
@@ -2994,9 +3680,9 @@ export async function startScene(): Promise<void> {
   const officeShops = [
     {
       name: 'Headquarters',
-      x: 589,
+      x: 182,
       w: 30,
-      f: 294.5,
+      f: 427.5,
       d: 21,
       levels: 3,
       stations: [
@@ -3023,10 +3709,10 @@ export async function startScene(): Promise<void> {
     },
     {
       name: 'Administration',
-      x: 196,
+      x: adminX,
       w: 23,
-      f: 457,
-      d: 86,
+      f: 302,
+      d: 43,
       levels: 2,
       stations: [
         [
@@ -3278,14 +3964,14 @@ export async function startScene(): Promise<void> {
         txt('12:00', 738, 129, 23, dim)
         txt('14:00', 926, 129, 23, dim)
         const rows: [string, string, number, number][] = [
-          ['Hollowcore', 'HC-08  /  8 slabs', 365, 317],
-          ['Precast', 'PC-14  /  Panels', 474, 356],
-          ['GRC', 'GR-05  /  Screens', 726, 388],
+          [shops[2].name, 'HC-08  /  8 slabs', 365, 317],
+          [shops[0].name, 'PC-14  /  Panels', 474, 356],
+          [shops[1].name, 'GR-05  /  Screens', 726, 388],
         ]
         rows.forEach(([name, id, x, w], k) => {
           const y = 149 + k * 85
           rect(22, y, 1156, 76, card)
-          txt(name, 44, y + 49, 32)
+          txt(name, 44, y + 49, 28)
           for (let m = 0; m < 5; m++) rect(362 + m * 188, y, 1, 76, '#4a5762')
           rect(x, y + 7, w, 62, k ? '#45576a' : demoOrder.step ? '#197863' : '#a63840')
           txt(id, x + 17, y + 48, 26)
@@ -3328,9 +4014,19 @@ export async function startScene(): Promise<void> {
         })
       } else {
         rect(22, 100, 648, 303, card)
-        const px = (v) => 58 + (v - 170) * 3.06,
+        const px = (v) => 40 + (v - 72) * 2.02,
           pz = (v) => 129 + (Math.min(v, 537) - 305) * 1.061
         g.beginPath()
+        for (const item of stock) {
+          if (item.z < 305) continue
+          rect(
+            px(item.x - item.w / 2),
+            pz(item.z - item.d / 2),
+            item.w * 2.02,
+            item.d * 1.061,
+            item.kind === 'form' ? '#425464' : '#546373',
+          )
+        }
         g.strokeStyle = '#748492'
         g.lineWidth = 17
         g.lineJoin = 'round'
@@ -3353,13 +4049,25 @@ export async function startScene(): Promise<void> {
             g.lineTo(px(x), pz(z))
         }
         g.stroke()
-        for (let k = 0; k < 6; k++) {
-          const x = px(k < 3 ? 258 : 326),
+        for (let k = 0; k < gantries.length; k++) {
+          const x = px(bayCenters[k]),
             y = pz(p[k * 4])
-          rect(x - 91, y - 6, 182, 12, '#657384')
-          rect(x - 6 + p[k * 4 + 1] * 3.06, y - 11, 12, 22, amber)
+          rect(x - 66, y - 6, 132, 12, '#657384')
+          rect(x - 6 + p[k * 4 + 1] * 2.02, y - 11, 12, 22, amber)
         }
         {
+          for (const { crane } of mobileLifts) {
+            const base = crane.pivot.position,
+              hook = crane.lift.position
+            g.beginPath()
+            g.moveTo(px(base.x), pz(base.z))
+            g.lineTo(px(hook.x), pz(hook.z))
+            g.strokeStyle = amber
+            g.lineWidth = 5
+            g.stroke()
+            rect(px(base.x) - 7, pz(base.z) - 9, 14, 18, amber)
+          }
+          for (const { root } of forklifts) rect(px(root.position.x) - 5, pz(root.position.z) - 7, 10, 14, aqua)
           const k = tripId,
             x = px(gateTruck.p[0]),
             y = pz(gateTruck.p[1])
@@ -3370,7 +4078,7 @@ export async function startScene(): Promise<void> {
           txt(String(k + 1), x, y + 9, 26, k === demoOrder.truck ? fg : bg, 780, 'center')
         }
         txt('YARD VEHICLES', 704, 137, 26, dim)
-        txt('1 truck   /   6 cranes', 702, 193, 37)
+        txt('1 truck / 4 cranes / 2 forklifts', 702, 193, 30)
         rect(701, 217, 475, 2, '#48535e')
         txt(demoOrder.step === 4 ? 'ASSIGNED TRUCK' : 'CHOSEN TRUCK', 703, 269, 23, dim)
         txt('Truck 0' + (demoOrder.truck + 1), 700, 339, 51)
@@ -3517,31 +4225,40 @@ export async function startScene(): Promise<void> {
     b(0, H / 2, d, w, H, 0.24, stone, 'stone')
     for (let signum of [-1, 1]) {
       const side = signum * W
-      pane((signum * (W + 2.18)) / 2, 0, W - 2.18)
-      b(side, 0.518, d / 2, 0.37, 0.99, d, stone)
-      const n = Math.round(d / 4.25)
-      for (let j = 0; j < n; j++) {
-        const t = ((j + 0.5) * d) / n
-        b(side, 2.87, t, 0.057, 4.01, d / n, white, 'glazing')
-        b(side, 2.84, (j * d) / n, 0.48, 5.69, 0.26, snow)
-        b(side, 3.02, t, 0.106, 0.09, d / n, ink)
-        b(side, 4.97, t, 0.52, 1.36, d / n, stone)
-        b(side - signum * 0.12, 1, t, 0.55, 0.13, d / n, wood, 'oak')
-        b(side - signum * 0.19, 4.29, t, 0.34, 0.17, d / n, ink)
-        if (j % 3 === 1)
-          for (let k = 0; k < 9; k++)
-            b(side - signum * 0.14, 4.15 - k * 0.146, t, 0.09, 0.09, d / n - 0.33, 0xd4cdc0)
+      if (!ops) {
+        pane((signum * (W + 2.18)) / 2, 0, W - 2.18)
+        b(side, 0.518, d / 2, 0.37, 0.99, d, stone)
+        const n = Math.round(d / 4.25)
+        for (let j = 0; j < n; j++) {
+          const t = ((j + 0.5) * d) / n
+          b(side, 2.87, t, 0.057, 4.01, d / n, white, 'glazing')
+          b(side, 2.84, (j * d) / n, 0.48, 5.69, 0.26, snow)
+          b(side, 3.02, t, 0.106, 0.09, d / n, ink)
+          b(side, 4.97, t, 0.52, 1.36, d / n, stone)
+          b(side - signum * 0.12, 1, t, 0.55, 0.13, d / n, wood, 'oak')
+          b(side - signum * 0.19, 4.29, t, 0.34, 0.17, d / n, ink)
+          if (j % 3 === 1)
+            for (let k = 0; k < 9; k++)
+              b(side - signum * 0.14, 4.15 - k * 0.146, t, 0.09, 0.09, d / n - 0.33, 0xd4cdc0)
+        }
       }
       b(signum * 2.16, 2.65, -0.05, 0.185, 5.3, 0.24, ink)
-      b(signum * 4.07, 2.71, -2.39, 0.32, 5.34, 0.32, ink)
-      b(signum * 4.07, 2.71, -2.39, 0.34, 5.34, 0.18, brass)
-      b(signum * (W - 0.38), 2.87, 0, 0.9, 5.7, 1.02, stone, 'stone')
-      plant(signum * 5.32, -1.28)
+      if (!ops) {
+        b(signum * 4.07, 2.71, -2.39, 0.32, 5.34, 0.32, ink)
+        b(signum * 4.07, 2.71, -2.39, 0.34, 5.34, 0.18, brass)
+        b(signum * (W - 0.38), 2.87, 0, 0.9, 5.7, 1.02, stone, 'stone')
+        plant(signum * 5.32, -1.28)
+      }
     }
     b(0, 4.98, 0, 4.45, 1.21, 0.26, ink)
-    b(0, 5.55, -1.54, 11, 0.44, 3.7, ink)
-    lit(0, 5.31, -2.99, 10.42, 0.04, 0.1)
-    b(0, 0.14, -2.6, 13, 0.05, 5.18, 0xccc6b7, 'stone')
+    if (ops) b(0, 4.59, -0.96, 5.9, 0.17, 2.45, 0xe3e1da)
+    else b(0, 5.55, -1.54, 11, 0.44, 3.7, ink)
+    if (ops) lit(0, 4.478, -1.72, 4.56, 0.046, 0.15)
+    else lit(0, 5.31, -2.99, 10.42, 0.04, 0.1)
+    if (ops) {
+      for (let ix = -2; ix <= 2; ix++)
+        for (let j = 0; j < 3; j++) b(ix * 1.12, 0.154, -0.54 - j * 0.78, 1.11, 0.045, 0.772, 0xb8b3aa, 'concrete')
+    } else b(0, 0.14, -2.6, 13, 0.05, 5.18, 0xccc6b7, 'stone')
     b(0, 0.186, 0.34, 4.2, 0.014, 1.94, 0x484442, 'fabric')
     for (let i = 0; i < 15; i++) b(0, 0.196, -0.53 + i * 0.12, 4.1, 0.008, 0.021, 0x696661)
     for (let sgn of [-1, 1]) {
@@ -3553,26 +4270,22 @@ export async function startScene(): Promise<void> {
       part(wing, cube, mats.glazing, 0, 2.25, 0, 2.04, 4.1, 0.048)
       doors.push({ wing, x: X, f: F, sgn })
     }
-    for (let j = 1; j < levels; j++) {
-      const y = H + 0.34 + 4.63 * (j - 1)
-      b(0, y + 2.31, d / 2, w, 4.62, d, stone, 'stone')
-      b(0, y + 2.26, d / 2, w + 0.095, 2.67, d + 0.099, 0x3b5058)
-      b(0, y + 4.22, d / 2, w + 0.77, 0.46, d + 0.73, snow)
-      for (let i = 0; i <= cols; i++)
-        for (let k of [0, d]) b(w * (i / cols - 0.5), y + 2.37, k, 0.19, 4.47, 0.39, snow)
-      for (let i = 0; i <= rows; i++) for (let k of [-W, W]) b(k, y + 2.37, (d * i) / rows, 0.44, 4.51, 0.23, snow)
-    }
-    const roof = H + 0.34 + 4.63 * (levels - 1)
-    b(0, roof, d / 2, w + 0.65, 0.36, d + 0.7, stone)
-    for (let i of [-1, 1]) b(W * i * 0.51, roof + 0.88, d * 0.53, 3.95, 1.67, 4.73, 0x9b9993, 'metal')
-    sign(
-      X,
-      8.546,
-      F + 0.52,
-      ops ? 'Operations' : admin ? 'Administration' : 'Headquarters',
-      admin ? 14.5 : 15,
-      2.32,
-    )
+    if (!ops) {
+      for (let j = 1; j < (admin ? 1 : levels); j++) {
+        const y = H + 0.34 + 4.63 * (j - 1)
+        b(0, y + 2.31, d / 2, w, 4.62, d, stone, 'stone')
+        b(0, y + 2.26, d / 2, w + 0.095, 2.67, d + 0.099, 0x3b5058)
+        b(0, y + 4.22, d / 2, w + 0.77, 0.46, d + 0.73, snow)
+        for (let i = 0; i <= cols; i++)
+          for (let k of [0, d]) b(w * (i / cols - 0.5), y + 2.37, k, 0.19, 4.47, 0.39, snow)
+        for (let i = 0; i <= rows; i++)
+          for (let k of [-W, W]) b(k, y + 2.37, (d * i) / rows, 0.44, 4.51, 0.23, snow)
+      }
+      const roof = H + 0.34 + 4.63 * (admin ? 0 : levels - 1)
+      b(0, roof, d / 2, w + 0.65, 0.36, d + 0.7, stone)
+
+      sign(X, 8.546, F + 0.52, admin ? 'Administration' : 'Headquarters', admin ? 14.5 : 15, 2.32)
+    } else sign(X, 5.45, F + 0.43, 'Operations', 5.48, 0.96)
     for (let t = 2; t < d - 1; t += 4.31) for (let x of [-W + 2.4, -4.5, 4.5, W - 2.4]) ceiling(x, t, 0.31, 2.8)
     for (let x of [-W + 0.67, W - 0.67]) lit(x, H - 0.12, d / 2, 0.156, 0.076, d - 0.67)
     if (s === operations) {
@@ -3797,14 +4510,14 @@ export async function startScene(): Promise<void> {
       contact(x, t, 6.5, 1.65)
     }
     if (admin) {
-      for (let t of [13, 36, 59]) {
+      for (let t of [13, 22, 31]) {
         for (let s of [-1, 1]) {
           pane(s * 6.81, t, 9.32)
           plant(s * 3.187, t - 1.107)
         }
         b(0, 4.83, t, 4.34, 1.619, 0.16, ink)
         const m = board(
-          t === 13 ? 'Open office' : t === 36 ? 'Document control' : 'Meeting room',
+          t === 13 ? 'Open office' : t === 22 ? 'Document control' : 'Meeting room',
           6.15,
           1.16,
           'entrance',
@@ -3813,7 +4526,7 @@ export async function startScene(): Promise<void> {
         m.position.set(X, 4.71, F - t + 0.127)
       }
       for (let s of [-1, 1]) {
-        for (let t of [38.425, 46.14, 53.584]) {
+        for (let t of [25.25]) {
           const u = s * 4.63
           b(u, 1.296, t, 3.871, 0.112, 1.49, wood, 'oak')
           for (let edge of [-1, 1]) b(u + edge * 1.661, 0.704, t, 0.115, 1.123, 1.29, ink)
@@ -3825,16 +4538,15 @@ export async function startScene(): Promise<void> {
           contact(u, t, 4, 1.75)
           block(X + u, F - t, 3.87, 1.49)
         }
-        for (let j = 0; j < 3; j++) deskPair(s * 6.247, 18.9 + j * 6.23)
-        for (let t of [42.49, 50.08, 57.42]) library(s * 6.42, t)
-        for (let t of [39.12, 46.884, 54.115]) fit('Copier', s * 8.62, t, 0, 1.423, 1.29)
-        gallery(s * (W - 0.67), 71.04, s > 0 ? '201' : '202', (-s * Math.PI) / 2, 5.63)
-        for (let t of [62.563, 81.94]) plant(s * 9.14, t)
-        library(s * 7.98, 84.932)
-        deskPair(s * 6.232, 65.928)
+        deskPair(s * 6.247, 18.9)
+        library(s * 6.42, 29.5)
+        fit('Copier', s * 8.62, 25.4, 0, 1.423, 1.29)
+        gallery(s * (W - 0.67), 36.8, s > 0 ? '201' : '202', (-s * Math.PI) / 2, 5.63)
+        plant(s * 9.14, 32.9)
+        library(s * 7.98, 41.92)
       }
-      meeting(0, 77.87, 85.89, '017')
-      for (let t = 14; t < 85; t += 4.35) ceiling(0, t, 0.54, 2.97)
+      meeting(0, 37.49, 42.89, '017')
+      for (let t = 14; t < 42; t += 4.35) ceiling(0, t, 0.54, 2.97)
     } else {
       // A pair of openings through a glazed divider connect the three main rooms.
       for (let s of [-1, 1]) {
@@ -3854,9 +4566,34 @@ export async function startScene(): Promise<void> {
       plant(-13.51, 19.23)
     }
   }
-  officeShops.forEach(officeBuilding)
+  officeBuilding(officeShops[0], false)
+  // Keep furniture, doors, signs and batched geometry in one common local frame.
+  // Collision checks use its inverse so the diagonal walls never close off the aisle.
+  function buildAdmin() {
+    const start = scene.children.length,
+      first = obstacles.length
+    const counts = new Map(Object.entries(batch).map(([key, b]) => [key, b.items.length]))
+    const office = officeShops[1]
+    officeBuilding(office, true)
+    addAdminDetails(box, cyl, office.x, office.f)
+    const transform = new T.Matrix4()
+      .makeTranslation(AX, 0, AZ)
+      .multiply(new T.Matrix4().makeRotationY(adminAngle))
+      .scale(new V(adminScale, 1, adminScale))
+      .multiply(new T.Matrix4().makeTranslation(-office.x, 0, -office.f))
+    for (const [key, bucket] of Object.entries(batch))
+      for (const [matrix] of bucket.items.slice(counts.get(key) ?? 0)) matrix.premultiply(transform)
+    const parts = scene.children.slice(start)
+    const root = group(scene)
+    root.matrixAutoUpdate = false
+    root.matrix.copy(transform)
+    root.add(...parts)
+    return obstacles.splice(first)
+  }
+  const adminObstacles = buildAdmin()
   shops.push(operations)
   officeBuilding(operations, false)
+  buildOperations(box, cyl, block)
   // Map-relative entrance, illustrated visitor office and two-way logistics demonstration.
   const gateIndex = shops.length,
     gateRoot = group(),
@@ -3898,8 +4635,7 @@ export async function startScene(): Promise<void> {
     ],
   }
   shops.push(gateSite)
-  const officer = part3('GateOfficer', gateRoot, 194.5, 0.25, 503.991)
-  officer.scale.setScalar(1.12)
+  const officer = staff.add(gateRoot, 'read', 194.5, 0.25, 503.991, 0, 0)
   block(194.5, 503.99, 0.77, 0.62)
   const gateScreen = document.createElement('canvas')
   gateScreen.width = 960
@@ -4152,7 +4888,8 @@ export async function startScene(): Promise<void> {
     plates.forEach(([front, rear], i) => (front.visible = rear.visible = i === tripId))
     p.set(new Float32Array(motion.memory.buffer, motion.gate(gateClock, tripId), p.length))
     const u = p[5],
-      bayX = 258 + (tripId % 2) * 68
+      bay = tripId % 2,
+      bayX = bayCenters[bay]
     truck.position.set(p[0], 0.211, p[1])
     truck.rotation.y = p[2]
     trailer.position.copy(truck.position)
@@ -4186,13 +4923,19 @@ export async function startScene(): Promise<void> {
         slab.rotation.y = Math.PI
       }
     }
-    const n = tripId % 2 ? 5 : 2
-    data.set([p[10], p[11], p[12] + 1.8, 0], n * 4)
-    for (const crane of [2, 5]) {
-      const grip = crane === n ? p[13] : 0
-      gantries[crane].lift.rotation.y = crane === n ? p[20] : 0
-      gantries[crane].jaws.forEach((jaw, k) => (jaw.position.x = (k ? 1 : -1) * (1.741 - 0.357 * grip)))
+    // Only the bridge on the assigned rails travels to the parked trailer.
+    const ramp = (v: number) => {
+      const q = Math.min(1, Math.max(0, v))
+      return q * q * (3 - 2 * q)
     }
+    const booked = ramp((u - 4) / 24) - ramp((u - 68) / 24)
+    const service = [p[10], p[11], p[12] + 1.8, 0]
+    for (let j = 0; j < 4; j++) {
+      const target = service[j]
+      data[bay * 4 + j] += (target - data[bay * 4 + j]) * booked
+    }
+    grip(gantries[bay], p[13], p[20])
+    grip(gantries[1 - bay], 0)
     lanes.forEach((l, j) => {
       const offset = j ? 105 : 0
       const current = u >= offset && u < offset + 15
@@ -4257,7 +5000,7 @@ export async function startScene(): Promise<void> {
 
   function moveDoors(x, z) {
     for (const { wing, x: u, f, sgn } of doors) {
-      const delta = Math.hypot(x - u, z - f)
+      const delta = u === adminX ? Math.hypot(x - AX, z - AZ) / adminScale : Math.hypot(x - u, z - f)
       const amount = T.MathUtils.smoothstep(6 - delta, 0, 4)
       wing.position.x = u + sgn * (1.04 + 2.04 * amount)
     }
@@ -4266,7 +5009,7 @@ export async function startScene(): Promise<void> {
     if (i === gateIndex) return t > 12.7 ? 3 : x > 4.24 ? 0 : x < -4.24 ? 2 : t < 0 ? -1 : 1
     if (t < 0) return -1
     if (i === opsIndex) return x < -13.4 ? 0 : x < 0 ? 1 : x < 13.4 ? 2 : 3
-    if (i === 6) return t < 13 ? 0 : t < 36 ? 1 : t < 59 ? 2 : 3
+    if (i === 6) return t < 13 ? 0 : t < 22 ? 1 : t < 31 ? 2 : 3
     return t > 11.31 ? (x > 0 ? 2 : 3) : x > 5.84 ? 1 : 0
   }
   function officePose(i, j) {
@@ -4293,11 +5036,11 @@ export async function startScene(): Promise<void> {
     const [x, t, a, b, y] = (
       admin
         ? [
-            [0, -9.46, 0, 0, 4.12],
+            [0, -14.8, 0, 0, 4.92],
             [-0.74, 1.33, -5.45, 7.31, 2.47],
             [0.36, 14.938, 5.49, 19.27, 2.05],
-            [0.115, 37.09, -6.09, 41.77, 2.15],
-            [0, 69.795, 0, 85, 2.251],
+            [0.115, 23.12, -6.09, 27.16, 2.15],
+            [0, 32.21, 0, 42.7, 2.251],
           ]
         : [
             [0, -9.46, 0, 0, 4.12],
@@ -4307,6 +5050,15 @@ export async function startScene(): Promise<void> {
             [-7.17, 12.128, -9.11, 16.77, 2.04],
           ]
     )[j + 1]
+    if (admin) {
+      const p = toSite(x, t),
+        goal = toSite(a, b)
+      return {
+        ...p,
+        yaw: Math.atan2(goal.x - p.x, p.z - goal.z),
+        pitch: Math.atan2(2.53 - y, Math.hypot(goal.x - p.x, goal.z - p.z)),
+      }
+    }
     return {
       x: s.x + x,
       z: s.f - t,
@@ -4318,9 +5070,29 @@ export async function startScene(): Promise<void> {
   let simulation = 0,
     running = !new URLSearchParams(location.search).has('still'),
     operationFrame = 0
+  function driveIn(t: number) {
+    if (!pickup.visible) return
+    // Inbound approach, deceleration, security stop, then pull through the gate.
+    const elapsed = Math.max(0, t - driveStart)
+    // The driver waits until the whole opening is clear. The tail must
+    // cross the inside sensor before the gate can start closing.
+    let distance =
+      elapsed < 10 ? elapsed * 8 : elapsed < 19 ? 80 + 8 * (elapsed - 10) - (4 / 9) * (elapsed - 10) ** 2 : 116
+    if (elapsed >= 25.6) {
+      const k = elapsed - 25.6
+      distance += k < 4 ? 0.75 * k * k : 12 + (k - 4) * 6
+    }
+    sliding.set(Math.min((elapsed - 21) / 4, (35.7 - elapsed) / 4.4), elapsed)
+    const u = Math.min(1, distance / entryPath.getLength())
+    pickup.position.copy(entryPath.getPointAt(u))
+    const tangent = entryPath.getTangentAt(u)
+    pickup.rotation.y = Math.atan2(tangent.x, tangent.z)
+  }
   function operate(t: number) {
+    driveIn(t)
     let ptr = motion.update(t, batchOffset),
-      p = new Float32Array(motion.memory.buffer, ptr, 118)
+      p = new Float32Array(motion.memory.buffer, ptr, 275)
+    yardCycle(p)
     gateMotion(t, p)
     for (let cycle of cycles) cycle(p, t)
     for (let cycle of plantCycles) cycle(p, t + batchOffset)
@@ -4342,6 +5114,8 @@ export async function startScene(): Promise<void> {
   if (software) {
     for (let o of [gateRoot, overhead, ...gantries.map((f) => f.body)]) o.traverse((m) => (m.castShadow = false))
   }
+  staff.add(shopMotion, 'signal', 204.65, 0.23, 181.4, -0.72, 1)
+  staff.add(shopMotion, 'read', 219.2, 0.23, 197.5, Math.PI, 0)
   operate(0)
 
   // Place smaller instance groups in local cells for walk-mode frustum culling.
@@ -4428,16 +5202,16 @@ export async function startScene(): Promise<void> {
 
   const places: [string, number, number, number, number, number, number][] = [
     ['Whole site', 300, 5, 316, 108, 338, 766],
-    ['Hollowcore', 142, 11.8, 293, 110, 21, 361],
-    ['Precast', 287, 11, 201, 395, 101, 343],
-    ['Storage yard', 256, 11, 424, 292, 25, 493],
-    ['GRC', 440, 9, 261, 535, 74, 379],
-    ['Headquarters', 589, 6, 283, 627, 36, 351],
-    ['Administration', 196, 5, 414, 155, 49, 497],
+    [shops[2].name, 142, 11.8, 293, 110, 21, 361],
+    [shops[0].name, 287, 11, 201, 395, 101, 343],
+    ['Storage yard', 292, 9, 394, 292, 58, 504],
+    [shops[1].name, 440, 9, 261, 535, 74, 379],
+    ['Headquarters', 182, 9, 415, 205, 33, 470],
+    ['Administration', 595, 11.6, 288, 641, 42, 254],
     ['Maintenance', 218, 6, 80, 161, 47, 139],
     ['Operations', 418, 5, 204, 466, 39, 156],
     ['Main gate', 194, 5, 499, 205, 15, 543],
-    ['Batching plant', 142, 10.2, 295, 106, 25, 351],
+    ['Batching plant', 223, 12, 148, 177, 39, 111],
   ]
   const visited = new Set<number>()
   try {
@@ -4492,29 +5266,26 @@ export async function startScene(): Promise<void> {
       '002',
       'RECAFCO production buildings',
     ],
-    'batching-overview': [
-      10,
-      'Batching plant',
-      142,
-      11.8,
-      293,
-      110,
-      21,
-      361,
-      '007',
-      'Four silos and aggregate bays',
-    ],
+    'batching-overview': [10, 'Batching plant', 215, 13, 149, 188, 40, 99, '007', 'Previous batching plant'],
+    'batching-yard': [10, 'Batching yard', 207, 5, 173, 169, 58, 115],
+    'batching-stock': [10, 'Shed storage', 202, 3.5, 191, 171, 38, 162],
+    'batching-load': [10, 'Mobile crane', 206, 7.25, 190, 186, 23, 159],
+    'batching-road': [10, 'Access roads', 202, 3, 176, 202, 82, 128],
+    'batching-side': [10, 'Control cabin', 214, 12, 150, 159, 44, 176, '007', 'Previous batching plant'],
     casting: [1, 'Casting beds', 129, 6, 175, 130, 9, 134, '015', 'Hollowcore production bays'],
     extruder: [1, 'Extruder', 156, 2.3, 176, 150.8, 4.25, 166.6, '009', 'Hollowcore extrusion machine'],
     slabs: [1, 'Stacked slabs', 121, 1.52, 145, 126, 2.3, 133, '021', 'Hollowcore cross sections'],
-    yard: [3, 'Storage yard', 256, 11, 424, 292, 25, 493, '000', 'Red rail-mounted gantry crane'],
+    yard: [3, 'Storage yard', 289, 4, 384, 253, 126, 531, '000', 'Red rail-mounted gantry crane'],
+    'red-crane': [3, 'Red mobile crane', 145, 11.8, 336, 177, 16, 363],
+    'yellow-crane': [3, 'Yellow mobile crane', 114, 10.8, 430, 90, 16, 466],
+    'forklift-1': [3, 'Forklift 1', 156, 1.32, 386, 162.5, 3.35, 391.8],
+    'forklift-2': [3, 'Forklift 2', 227, 1.32, 306, 221, 3.9, 313.4],
     loading: [3, 'Truck road', 366, 3, 345, 377, 6.7, 374, '000', 'Yard and crane structure'],
   }
   let mode = 'intro',
     active = 0,
     show = true,
     weather = 0,
-    live = false,
     dirty = true,
     keys = new Set(),
     joy = [0, 0],
@@ -4529,10 +5300,7 @@ export async function startScene(): Promise<void> {
   draw = () => (dirty = true)
   const worker = new T.Group()
   scene.add(worker)
-  const uniform = new T.MeshStandardMaterial({ color: 0x253951 }),
-    hat = new T.MeshStandardMaterial(),
-    vest = new T.MeshStandardMaterial()
-  const ball = new T.SphereGeometry(0.5, 16, 12)
+
   function part(parent, geo, col, x, y, z, w, h, d) {
     const mesh = new T.Mesh(geo, col.isMaterial ? col : new T.MeshStandardMaterial({ color: col }))
     mesh.scale.set(w, h, d)
@@ -4540,54 +5308,36 @@ export async function startScene(): Promise<void> {
     parent.add(mesh)
     return mesh
   }
-  part(worker, cube, uniform, 0, 1.32, 0, 0.56, 0.68, 0.35)
-  part(worker, cube, vest, 0, 1.365, 0, 0.6, 0.69, 0.38)
-  for (let y of [1.1, 1.25]) part(worker, cube, 0xeeeece, 0, y, 0, 0.61, 0.074, 0.395)
-  for (let x of [-0.178, 0.178]) part(worker, cube, 0xe5e6da, x, 1.49, 0, 0.077, 0.45, 0.4)
-  part(worker, cyl, 0x8c5435, 0, 1.75, 0, 0.21, 0.2, 0.21)
-  part(worker, ball, 0xb77c58, 0, 1.94, 0, 0.395, 0.48, 0.414)
-  part(worker, ball, 0x311e15, 0, 2, 0.036, 0.412, 0.38, 0.403)
-  part(worker, ball, hat, 0, 2.12, 0, 0.493, 0.404, 0.526)
-  part(worker, cyl, hat, 0, 2.08, -0.036, 0.56, 0.063, 0.604)
-  part(worker, cube, hat, 0, 2.26, 0, 0.13, 0.15, 0.31)
-  const limbs = []
-  for (let s of [-1, 1]) {
-    let arm = new T.Group(),
-      leg = new T.Group()
-    arm.position.set(0.395 * s, 1.59, 0)
-    leg.position.set(0.158 * s, 1, 0)
-    worker.add(arm, leg)
-    limbs.push({ arm, leg, s })
-    part(arm, ball, uniform, 0, 0, 0, 0.24, 0.25, 0.26)
-    part(arm, cyl, uniform, 0, -0.31, 0, 0.218, 0.63, 0.22)
-    part(arm, cyl, 0xe9e5ce, 0, -0.48, 0, 0.22, 0.065, 0.23)
-    part(arm, ball, 0x242428, 0, -0.706, -0.025, 0.19, 0.25, 0.21)
-    part(leg, cube, uniform, 0, -0.424, 0, 0.258, 0.85, 0.3)
-    part(leg, cube, 0xdddbc9, 0, -0.66, 0, 0.26, 0.059, 0.303)
-    part(leg, cube, 0x35291e, 0, -0.895, -0.067, 0.27, 0.21, 0.455)
+  // Reuse the crew skeleton while keeping the visitor's own helmet and vest choices.
+  const visitor = staff.create(worker, 0, 1.28, 0)
+  visitor.root.rotation.y = Math.PI
+  visitor.pose(true)
+  visitor.head.geometry = visitor.head.geometry.clone()
+  visitor.body.geometry = visitor.body.geometry.clone()
+  function recolor(id: string, hex: string) {
+    const geo = (id === 'helmet' ? visitor.head : visitor.body).geometry
+    const color = geo.getAttribute('color')
+    const pos = geo.getAttribute('position')
+    const choice = new T.Color(hex)
+    for (let i = 0; i < color.count; i++) {
+      const y = pos.getY(i)
+      if (id === 'helmet' ? y < 0.166 : y < 0.09 || y > 0.512) continue
+      const paint =
+        id === 'vest' && ((y > 0.14 && y < 0.2) || (y > 0.252 && y < 0.26)) ? new T.Color(0xe8e8cd) : choice
+      color.setXYZ(i, paint.r, paint.g, paint.b)
+    }
+    color.needsUpdate = true
   }
-  const shadow = part(
-    worker,
-    new T.CircleGeometry(0.5, 24),
-    new T.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.32 }),
-    0,
-    0.035,
-    0,
-    1.1,
-    0.74,
-    1,
-  )
-  shadow.rotation.x = -Math.PI / 2
   worker.position.set(194.5, 0.21, 529.65)
   worker.visible = false
-  function colors(id: string, mat: T.MeshStandardMaterial, options: Record<string, string>) {
+  function colors(id: string, options: Record<string, string>) {
     for (let [name, color] of Object.entries(options)) {
       const b = document.createElement('button')
       b.style.setProperty('--color', color)
       b.title = name + ' ' + id
       b.onclick = () => {
         all('#' + id + ' button').forEach((v) => v.setAttribute('aria-pressed', String(v === b)))
-        mat.color.set(color)
+        recolor(id, color)
         draw()
       }
       b.setAttribute('aria-pressed', 'false')
@@ -4595,15 +5345,11 @@ export async function startScene(): Promise<void> {
     }
     $(id).querySelector('button').click()
   }
-  colors('helmet', hat, { Yellow: '#ffc21e', White: '#f4f4ec', Red: '#dc4935', Blue: '#3774be' })
-  colors('vest', vest, { Orange: '#ff641b', Lime: '#cfed34', Blue: '#238acc', Red: '#cf353a' })
-  let followTime = false,
-    manualTime = +$('time').value,
+  colors('helmet', { Yellow: '#ffc21e', White: '#f4f4ec', Red: '#dc4935', Blue: '#3774be' })
+  colors('vest', { Orange: '#ff641b', Lime: '#cfed34', Blue: '#238acc', Red: '#cf353a' })
+  let followTime = true,
+    manualTime = minutesAt(Date.now()),
     manualWeather = 0,
-    reading: Conditions | null = null,
-    pending: AbortController | null = null,
-    nextPoll = 0,
-    unavailable = false,
     mist = 1
   const presetNames = ['Clear', 'Cloudy', 'Dusty']
   function selected(el, on) {
@@ -4628,11 +5374,15 @@ export async function startScene(): Promise<void> {
     $('clock').classList.toggle('synced', !!c)
     selected($('local'), followTime && !live)
     selected($('live'), live)
-    all('#weather button').forEach((el, i) => selected(el, !c && i === manualWeather))
+    all('#weather button').forEach((el, i) => selected(el, !live && i === manualWeather))
     $('retryWeather').hidden = !unavailable
     $('weatherMeta').querySelector('a').hidden = unavailable
-    const label = c ? Math.round(c.temperature_2m) + '°C · ' + describe(c) : ''
-    siteLanguage.set($('skyText'), c ? label : (followTime ? 'Kuwait · ' : '') + presetNames[manualWeather])
+    const label = c
+      ? Math.round(c.temperature_2m) + '°C · ' + describe(c)
+      : unavailable
+        ? 'Weather unavailable'
+        : 'Getting local weather…'
+    siteLanguage.set($('skyText'), live ? label : (followTime ? 'Kuwait · ' : '') + presetNames[manualWeather])
     if (!live) return
     $('weatherIcon').toggleAttribute('hidden', !c)
     if (c) {
@@ -4649,10 +5399,7 @@ export async function startScene(): Promise<void> {
       $('weatherPath').setAttribute('d', weatherIcons[iconName])
       $('weatherIcon').style.color = iconName === 'sun' ? '#ffce65' : '#baddff'
     }
-    siteLanguage.set(
-      $('weatherReading'),
-      c ? label : unavailable ? 'Weather unavailable' : 'Getting local weather…',
-    )
+    siteLanguage.set($('weatherReading'), label)
     siteLanguage.set(
       $('weatherWind'),
       c
@@ -4662,12 +5409,7 @@ export async function startScene(): Promise<void> {
             ' km/h'
         : '',
     )
-    siteLanguage.set(
-      $('observed'),
-      c
-        ? 'Weather at ' + clockText(minutesAt(c.time * 1000))
-        : 'Showing ' + presetNames[manualWeather].toLowerCase() + ' weather',
-    )
+    siteLanguage.set($('observed'), c ? 'Weather at ' + clockText(minutesAt(c.time * 1000)) : '')
   }
   // Lightweight, wind-slanted precipitation around the camera. Keep covered walkthroughs dry.
   const rainGroup = group(scene),
@@ -4745,6 +5487,7 @@ export async function startScene(): Promise<void> {
     pending = controller
     const timeout = setTimeout(() => controller.abort(), 10000)
     try {
+      if (!navigator.onLine) throw Error('Offline')
       const res = await fetch(weatherURL, {
         signal: controller.signal,
         cache: 'no-store',
@@ -4766,7 +5509,7 @@ export async function startScene(): Promise<void> {
       clearTimeout(timeout)
       if (pending === controller) {
         pending = null
-        lighting()
+        if (lightingReady) lighting()
       }
     }
   }
@@ -4838,6 +5581,7 @@ export async function startScene(): Promise<void> {
   $('menu').onclick = () => setPanel($('panel').hidden)
   $('names').onclick = () => {
     show = !show
+    siteLanguage.set($('aerialNames'), show ? 'Hide names' : 'Show names')
     $('names').classList.toggle('selected', show)
     siteLanguage.set($('names').querySelector('span'), show ? 'Hide names' : 'Show names')
     draw()
@@ -4873,6 +5617,7 @@ export async function startScene(): Promise<void> {
     [hqLink, 'hq parking office parking مواقف المكاتب مواقف الادارة'],
     [all('#locations button')[1], 'بلاطات مفرغة هولوكور هولو كور hollow core'],
     [all('#locations button')[2], 'بريكاست خرسانة مسبقة الصب'],
+    [all('#locations button')[3], 'crane gantry mobile crane forklift fork lift رافعة رافعات شوكية كرين فوركلفت'],
     [all('#locations button')[4], 'جي ار سي الياف زجاجية glass fibre'],
     [all('#locations button')[5], 'المكتب الرئيسي head office'],
     [all('#locations button')[10], 'مصنع الخرسانة خلط الاسمنت concrete plant'],
@@ -4934,54 +5679,110 @@ export async function startScene(): Promise<void> {
       [65, 117],
       [150, 117],
       [150, 45],
-      [314, 45],
-      [314, 117],
-      [379, 117],
-      [379, 190],
-      [512, 190],
-      [615, 150],
-      [660, 302],
-      [620, 314],
-      [379, 314],
+      [315, 45],
+      [315, 126],
+      [379, 126],
+      ...eastLot,
       [379, 508],
     ])
       g.lineTo(x, y)
     g.closePath()
     g.fillStyle = '#dcdcd9'
     g.fill()
-    g.strokeStyle = '#aaa9a5'
-    g.lineWidth = 1.4
-    g.stroke()
     g.save()
     g.clip()
-    for (let x of [105, 180, 221, 368, 556]) slab(x - 6, 117, 12, 392, 'white')
-    for (let z of [134, 303, 468]) slab(65, z - 5, 540, 11, 'white')
-    slab(174, 101, 143, 10, 'white')
-    slab(166, 48, 8, 87, 'white')
-    slab(379, 218, 178, 8, 'white')
-    slab(562, 259, 40, 7, 'white')
-    for (let x of [74, 117, 233, 277, 318])
-      for (let z = 317; z < (x < 200 ? 451 : 398); z += 10) slab(x, z, x < 200 ? 30 : 37, 6, '#b0afac')
-    for (let a of [0, 68]) {
-      slab(239 + a, 404, 36, 53, 'white')
-      for (let x of [250, 255, 260]) slab(x + a, 417, 4, 24, '#b0afac')
+    slab(362, 126, 11, 383, 'white')
+    slab(100, 305, 10, 102, 'white')
+
+    slab(65, 462.5, 311, 11, 'white')
+    for (const [width, points] of [...factoryRoutes, ...eastRoutes, ...frontRoutes, ...plantRoutes]) {
+      g.beginPath()
+      for (const [x, z] of points) g.lineTo(x, z)
+      g.strokeStyle = 'white'
+      g.lineJoin = 'round'
+      g.lineWidth = width
+      g.stroke()
     }
+    for (const [l, t, w, h] of annexes) slab(l, t, w, h, '#908a80')
+    for (const [x, z, w, d] of chambers) {
+      slab(x - w / 2, z - d / 2, w, d, '#a79d8e')
+      slab(x - w / 2 + 0.65, z - d / 2 + 0.65, w - 1.3, d - 1.3, '#766d61')
+    }
+    slab(191, 148.7, 27, 2.6, '#b14436')
+    slab(188.2, 147.6, 5.6, 4.8, '#747575')
+    drawLoading(g)
+    drawAdminPlan(g)
+    drawGRC(g)
+    slab(402.8, 224.8, 9.84, 7.22, '#b3afa4')
+    for (const { x, z, angle, filled } of eastBays) {
+      g.save()
+      g.translate(x, z)
+      g.rotate(-angle)
+      slab(-1.8, -3.8, 3.6, 7.6, filled ? '#838584' : '#c6c3be')
+      g.restore()
+    }
+    for (const { x, z, angle } of eastTrailers) {
+      g.save()
+      g.translate(x, z)
+      g.rotate(-angle)
+      slab(-9, -2, 18, 4, '#9e9a91')
+      g.restore()
+    }
+    for (const [x, z, w, d] of outdoor.plan) slab(x - w / 2, z - d / 2, w, d, '#978e81')
+    for (const x of baysPC) slab(x - 0.35, 235, 0.7, 60, '#696e70')
+    for (const [x, z, col] of [
+      [235, 269, '#537854'],
+      [235, 285, '#85a464'],
+      [261, 249, '#dfaa40'],
+      [284, 255, '#dfaa40'],
+      [313, 255, '#dfaa40'],
+    ] as const)
+      slab(x, z, baysPC[baysPC.indexOf(x) + 1] - x, 1.5, col)
+    for (const x of bayCenters) {
+      for (const dx of [-13, 11]) slab(x + dx - 3.3, 309, 6.6, 145, 'white')
+      slab(x - 16, 402, 31, 14, 'white')
+      slab(x - 5, 419, 9, 25, '#a39e96')
+    }
+    for (const { x, z, w, d, kind } of stock)
+      slab(x - w / 2, z - d / 2, w, d, kind === 'form' ? '#8a8680' : '#b0afac')
+    g.beginPath()
+    for (const [x, z] of yardLanes) g.lineTo(x, z)
+    g.strokeStyle = '#fff'
+    g.lineWidth = 5
+    g.stroke()
     slab(199, 454, 142, 18, 'white')
-    for (let x of [74, 190, 334, 500])
-      for (let z = x === 500 ? 234 : 157; z < (x === 500 ? 292 : 280); z += 10)
-        if (x !== 334 || z > 239) slab(x, z, 25, 6, '#b0afac')
+    for (const x of railCenters) slab(x, 310, 1.8, 144, '#737677')
+    for (const { body, carriage } of gantries) {
+      slab(body.position.x - 33, body.position.z - 1.7, 66, 3.4, '#ae3831')
+      slab(body.position.x + carriage.position.x - 2.4, body.position.z - 2.4, 4.8, 4.8, '#e2ac3c')
+    }
+    for (const { crane } of mobileLifts) {
+      const { x, z } = crane.pivot.position
+      slab(x - 6, z - 6, 12, 14, '#e4b861')
+      slab(x - 2, z - 6, 4, 13, '#464847')
+    }
+    for (const [x, z] of [[156, 384]]) slab(x - 2.6, z - 13.5, 5.2, 27, '#f7f5ee')
     for (const b of lot) if (!b.hq) slab(b.x - 1.7, b.z - 3.52, 3.4, 7.04, b.covered ? '#b8ae9c' : '#d6d2ce')
     const buildings = [
       [116, 154, 52, 136],
       [235, 143, 110, 92],
-      [235, 235, 26, 45],
+      [235, 235, 26, 39.5],
       [384, 233, 105, 73],
       [179, 67, 78, 26],
-      [184, 371, 23, 86],
+      [257, 67, 27, 26],
+      [179, 57, 18, 10],
+      [188, 52, 96, 5],
+      [171, 374, 22, 32.5],
+      [167, 406.5, 30, 21],
+      [386.1, 198.5, 4.4, 11],
+      [...returnWing],
+      [...serviceWing],
+      ...eastWings.map(([l, t, w, d]) => [l, t, w, d]),
       [390, 198, 55, 11],
-      [574, 273, 30, 21],
-      [176, 502, 36, 7],
-      [116, 291, 52, 22],
+      [177, 500.8, 35, 12.5],
+      [208.5, 145.7, 24, 8.6],
+      [212, 162.5, 22, 5],
+      [265, 57, 19, 10],
     ]
     for (let [x, y, w, h] of buildings) {
       slab(x + 3, y + 4, w, h, '#0002')
@@ -4989,27 +5790,37 @@ export async function startScene(): Promise<void> {
       g.strokeStyle = 'white'
       g.lineWidth = 1.15
       g.strokeRect(x, y, w, h)
-      if (w > 42) for (let k = 0; k < 3; k++) slab(x + (w * k) / 3, y, w / 6, h, '#ffffff12')
+      if (x === 116) slab(141.5, y, 1, h, '#d6d4d3')
+      else if (x === 235 && w === 110)
+        for (const [l, right] of factories) slab(l, y, (right - l) / 2, h, '#ffffff28')
+      else if (x === 384) for (let k = 0; k < 3; k++) slab(x, y + (h * k) / 3, w, h / 6, '#ffffff24')
+      else if (w > 42) for (let k = 0; k < 3; k++) slab(x + (w * k) / 3, y, w / 6, h, '#ffffff12')
     }
-    for (let x of [122, 129, 155, 162]) {
+    for (let x of siloCenters) {
       g.beginPath()
-      g.arc(x, 294, 3, 0, Math.PI * 2)
+      g.arc(x + plantShift.x, siloDepth + plantShift.z, 2.4, 0, Math.PI * 2)
       g.fillStyle = '#ddd'
       g.fill()
     }
     g.restore()
-    slab(548, 303, 17, 8, 'white')
-    slab(555, 310, 10, 11, 'white')
-    slab(565, 305, 52, 16, '#e4e2de')
-    slab(565, 313, 52, 8, 'white')
-    slab(587, 295, 4, 18, 'white')
+    slab(157, 438, 57, 17, '#e4e2de')
+    slab(157, 446, 57, 8, 'white')
+    slab(180, 428, 4, 18, 'white')
+    for (const [x, z, s] of belts) {
+      g.beginPath()
+      g.arc(x, z, 2.62 * s, 0, Math.PI * 2)
+      g.fillStyle = '#788661'
+      g.fill()
+    }
     for (const b of lot) if (b.hq) slab(b.x - 1.7, b.z - 3.52, 3.4, 7.04, '#a6a29e')
+    drawDrive(g)
+    drawFencePlan(g)
     g.restore()
   }
   const overview = $('siteCanvas').getContext('2d')
   overview.scale(2, 2)
   overview.fillStyle = '#f1f0ed'
-  overview.fillRect(0, 0, 690, 555)
+  overview.fillRect(0, 0, 720, 555)
   drawGroundPlan(overview)
   overview.drawImage(mark, 533, 36, 108, 87)
   const markers = [
@@ -5017,12 +5828,12 @@ export async function startScene(): Promise<void> {
     [290, 188],
     [294, 388],
     [437, 267],
-    [589, 283],
-    [196, 414],
+    [182, 416],
+    [595, 288],
     [218, 80],
     [418, 204],
     [194, 506],
-    [142, 302],
+    [223, 152],
   ]
   places.slice(1).forEach(([name], idx) => {
     const n = idx + 1,
@@ -5034,7 +5845,7 @@ export async function startScene(): Promise<void> {
     point.title = name
     point.setAttribute('aria-label', name)
     point.textContent = code
-    point.style.left = x / 6.9 + '%'
+    point.style.left = x / 7.2 + '%'
     point.style.top = z / 5.55 + '%'
     item.innerHTML = '<strong>' + code + '</strong>' + name + icon('next')
     for (let b of [point, item]) {
@@ -5055,7 +5866,7 @@ export async function startScene(): Promise<void> {
   parkingPin.title = 'Parking'
   parkingPin.setAttribute('aria-label', 'Parking')
   parkingPin.textContent = 'P'
-  parkingPin.style.left = '44.2%'
+  parkingPin.style.left = '42.3%'
   parkingPin.style.top = '88%'
   parkingPin.onclick = () => {
     $('plan').close()
@@ -5066,7 +5877,9 @@ export async function startScene(): Promise<void> {
     if (original && !$('mapPhoto').src) $('mapPhoto').src = assetURL('map.jpg')
     $('planLayout').hidden = original
     $('mapPhoto').hidden = !original
-    for (let b of all('#mapOptions button')) {
+    $('archiveNote').hidden = !original
+    $('mapNote').hidden = original
+    for (let b of all('#mapOriginal,#mapExplore')) {
       b.classList.toggle('selected', (b.id === 'mapOriginal') === original)
       b.setAttribute('aria-pressed', String(b.classList.contains('selected')))
     }
@@ -5120,6 +5933,13 @@ export async function startScene(): Promise<void> {
     } else if (inside >= 0) {
       if (inside >= 5) {
         const { x, w, f, d } = shops[inside]
+        g.save()
+        if (inside === 6) {
+          g.translate(AX, AZ)
+          g.rotate(-adminAngle)
+          g.scale(adminScale, adminScale)
+          g.translate(-x, -f)
+        }
         g.fillStyle = '#ebeae6'
         g.fillRect(x - w / 2, f - d, w, d)
         const regions =
@@ -5141,14 +5961,15 @@ export async function startScene(): Promise<void> {
                   ]
                 : [
                     [-11, 1, 22, 11],
-                    [-11, 14, 22, 21],
-                    [-11, 37, 22, 21],
-                    [-11, 60, 22, 25],
+                    [-11, 14, 22, 7],
+                    [-11, 23, 22, 7],
+                    [-11, 32, 22, 10],
                   ]
         regions.forEach(([a, b, c, e], j) => {
           g.fillStyle = j === station ? brandRed : '#a7a6a3'
           g.fillRect(x + a, f - b - e, c, e)
         })
+        g.restore()
       } else if (inside === 4) {
         g.fillStyle = '#ececec'
         g.fillRect(173, 82, 83, 4)
@@ -5158,13 +5979,17 @@ export async function startScene(): Promise<void> {
         }
       } else if (inside === 3) {
         g.fillStyle = '#525252'
-        g.fillRect(118, 290, 48, 9)
-        g.fillRect(117, 307, 50, 6)
+        g.save()
+        g.translate(plantShift.x, plantShift.z)
+        g.fillRect(127.5, 290.7, 24, 8.6)
+        g.fillRect(131, 307.5, 22, 5)
         g.fillStyle = '#777777'
-        g.fillRect(112, 301, 60, 4)
+        g.fillRect(129.5, 301, 23, 4)
         g.fillStyle = brandRed
-        if (station === 0) g.fillRect(145, 307, 21, 6)
-        if (station > 0) g.fillRect([0, 152, 144, 134][station], 292, station === 1 ? 13 : 6, 7)
+        if (station === 0) g.fillRect(143, 307.5, 10, 5)
+        if (station === 1) g.fillRect(133, 285, 18, 6)
+        if (station >= 2) g.fillRect(station === 2 ? 144 : 134, 292, 6, 7)
+        g.restore()
       } else if (inside === 2) {
         g.fillStyle = '#f4f4f4'
         g.fillRect(126, 190, 5.2, 100)
@@ -5213,14 +6038,52 @@ export async function startScene(): Promise<void> {
         if (Math.hypot(worker.position.x - v.x, worker.position.z - v.z) < (i < 4 ? 50 : 21)) stamp(i + 1)
       })
     paintMap()
+    const aerial = !$('aerialControls').hidden
+    // The red guide is only for reviewing the marked boundary from above.
+    const trace = $('fenceTrace')
+    trace.hidden = !aerial || !(boundaryFocus || eastFocus) || tilted || camera.position.y < 75
+    if (!trace.hidden) {
+      const path = fenceRuns
+        .map((run) =>
+          run
+            .map(([x, z], i) => {
+              const p = new V(x, 3.12, z).project(camera)
+              return (
+                (i ? 'L' : 'M') +
+                ((p.x + 1) * innerWidth * 0.5).toFixed(2) +
+                ' ' +
+                ((1 - p.y) * innerHeight * 0.5).toFixed(2)
+              )
+            })
+            .join(' '),
+        )
+        .join(' ')
+      trace.querySelector('path')!.setAttribute('d', path)
+    }
     const taken = []
     pinsList.forEach(([el, v], j) => {
       let q = v.clone().project(camera),
         x = ((q.x + 1) * innerWidth) / 2,
         y = ((1 - q.y) * innerHeight) / 2
+      // Keep the maintenance caption clear of the northern fence in plan view.
+      if (aerial && boundaryFocus && j === 6 && $('flipSite').getAttribute('aria-pressed') === 'false') y += 15
       let small = innerWidth < 800
+      // The gate is at the top of the drone view. Put the caption below its pin
+      // when the normal position would overlap the time or main toolbar.
+      const below =
+        aerial &&
+        (y < 130 || (eastFocus && !tilted && j === 7 && $('flipSite').getAttribute('aria-pressed') === 'false'))
+      el.classList.toggle('below', below)
+      const labelY = y + (below ? 33 : -33)
+      const halfWidth = [0, 1, 3].includes(j) ? (small ? 55 : 70) : 48
+      const spacing = aerial ? (small ? 78 : 100) : small ? 92 : 128
       el.hidden =
         !!garden ||
+        (aerial && factoryFocus && ![0, 1, 9].includes(j)) ||
+        (aerial && (boundaryFocus || !!detailKey) && tilted) ||
+        (aerial && plantFocus && ![6, 9].includes(j)) ||
+        (aerial && frontFocus && ![4, 8].includes(j)) ||
+        (aerial && eastFocus && ![3, 5, 7].includes(j)) ||
         mode === 'dispatch' ||
         (mode === 'fly' && active === j + 1) ||
         inside >= 0 ||
@@ -5230,15 +6093,18 @@ export async function startScene(): Promise<void> {
         (mode === 'walk' && (j === 8 || v.distanceTo(worker.position) > 280)) ||
         q.z > 1 ||
         q.z < 0 ||
-        x < 48 ||
-        x > innerWidth - 48 ||
-        y < 110 ||
-        y > innerHeight - 103 ||
+        x < halfWidth ||
+        x > innerWidth - halfWidth ||
+        y < ($('aerialControls').hidden ? 110 : 68) ||
+        y > innerHeight - ($('aerialControls').hidden ? 103 : 62) ||
         (!$('panel').hidden && x > innerWidth - 450) ||
-        (y < 215 && x < 200) ||
-        taken.some(([a, b]) => Math.abs(a - x) < (small ? 92 : 128) && Math.abs(b - y) < 50)
+        (y < 215 && x < 200 && !aerial) ||
+        taken.some(
+          ([a, b, width]) =>
+            Math.abs(a - x) < Math.max(spacing, halfWidth + width + 4) && Math.abs(b - labelY) < (aerial ? 31 : 50),
+        )
       if (!el.hidden) {
-        taken.push([x, y])
+        taken.push([x, labelY, halfWidth])
         el.style.left = x + 'px'
         el.style.top = y + 'px'
       }
@@ -5247,15 +6113,23 @@ export async function startScene(): Promise<void> {
   // Reuse the static site and its depth buffer while a software renderer is stationary.
   let cache = null
   const moving = [
+    sliding.root,
+    drivewayMotion,
     nearFoliage,
     gateRoot,
+    yardMachines,
     rainGroup,
     displayGroup,
     shopMotion,
     overhead,
     ...gantries.map((f) => f.body),
   ]
+  const crewPosition = new V()
   function renderCached() {
+    for (const station of staff.people) {
+      station.getWorldPosition(crewPosition)
+      station.visible = crewPosition.distanceToSquared(camera.position) < 160 * 160
+    }
     if (!software || !r.capabilities.isWebGL2 || (mode === 'walk' && inside < 0) || mode === 'tour' || anim) {
       if (cache) cache.key = ''
       r.render(scene, camera)
@@ -5294,6 +6168,7 @@ export async function startScene(): Promise<void> {
       ...camera.position.toArray(),
       ...camera.quaternion.toArray(),
       camera.fov,
+      camera.near,
       mode,
       active,
       weather,
@@ -5332,6 +6207,20 @@ export async function startScene(): Promise<void> {
 
   function render() {
     const eye = camera.position
+    // At drone height the walk camera's near plane cannot resolve the small
+    // difference between the road surfaces, markings and ground.
+    const near =
+      detailKey === 'operations-gate' && mode === 'fly' && eye.y > 4
+        ? 0.12 + (eye.y - 4) * 0.075
+        : detailKey.startsWith('driveway') && mode === 'fly' && eye.y > 30
+          ? (eye.y - 30) * 0.08 + 0.12
+          : eye.y > 90
+            ? (eye.y - 90) * 0.09 + 0.12
+            : 0.12
+    if (camera.near !== near) {
+      camera.near = near
+      camera.updateProjectionMatrix()
+    }
     if (mode !== 'intro' && eye.y < 50) {
       if (inside === gateIndex || Math.hypot(eye.x - shops[gateIndex].x, eye.z - 506) < 55)
         loadOfficeImages(['001', '017'])
@@ -5354,7 +6243,7 @@ export async function startScene(): Promise<void> {
           [0.41, 0.7, 1.18][weather] / Math.max(1, camera.position.distanceTo(controls.target)),
         ),
       ) *
-      (mode === 'intro' ? 1.09 : 1) *
+      (mode === 'intro' ? 1.09 : !$('aerialControls').hidden && weather === 0 ? 0.34 : 1) *
       mist
     renderCached()
     updateHUD()
@@ -5380,21 +6269,27 @@ export async function startScene(): Promise<void> {
   function plantPosition(j: number, detail: boolean) {
     const views = detail
       ? [
-          [168, 15.8, 328, 142, 7.5, 297],
-          [157.7, 3.1, 305.16, 151.84, 1.43, 309.32],
-          [153.58, 8, 303.65, 155, 7.55, 298.76],
+          [105, 30, 255, 138, 12, 293],
+          [152.29, 3.1, 305.16, 147.98, 1.41, 309.6],
+          [134.65, 7.64, 283.79, 136, 6.18, 288],
           [146.77, 7.98, 302.59, 147, 6.33, 295.36],
           [136.39, 2.58, 300.25, 137, 2.08, 295],
         ]
       : [
-          [170, 2.53, 303, 132, 2.53, 303],
-          [162.3, 2.53, 302, 154, 3.08, 310],
-          [155.7, 2.53, 304.69, 157.5, 12.96, 295],
-          [148.72, 2.53, 304.76, 147, 6.28, 295.34],
+          [152.75, 2.53, 303, 132, 2.53, 303],
+          [150, 2.53, 302, 148, 3.08, 310],
+          [130.55, 2.53, 285.35, 140, 10.54, 288],
+          [147.77, 2.53, 304.76, 147, 6.28, 295.34],
           [136.6, 2.53, 302.97, 137, 2.64, 295],
         ]
     let [x, y, z, a, b, c] = views[j + 1]
-    return { x, y, z, yaw: Math.atan2(a - x, z - c), pitch: Math.atan2(y - b, Math.hypot(x - a, z - c)) }
+    return {
+      x: x + plantShift.x,
+      y,
+      z: z + plantShift.z,
+      yaw: Math.atan2(a - x, z - c),
+      pitch: Math.atan2(y - b, Math.hypot(x - a, z - c)),
+    }
   }
   function servicePosition(j: number, detail: boolean) {
     const X = 192 + Math.max(0, j) * 17,
@@ -5486,23 +6381,99 @@ export async function startScene(): Promise<void> {
     $('batchMeter').style.transform = 'scaleX(' + u / 20 + ')'
   }
 
+  // Eye and target coordinates for the workstations, with forklift 2 tracked along X.
+  const teamViews = [
+    ['crew-grc', 'GRC factory · Rolling out air bubbles', 413.38, 2.34, 268.48, 416, 1.49, 266.68, 44],
+    ['crew-hollowcore', 'Hollowcore factory · Checking the slab', 129.47, 2.29, 253.77, 126.57, 1.51, 252.24, 41],
+    ['crew-weld', 'Maintenance · Welding a joint', 228.83, 2.78, 79.15, 226, 1.79, 75.37, 31],
+    ['crew-batch', 'Batching · Turning a valve', 211.93, 2.23, 156.05, 214.4, 1.61, 154.37, 44],
+    ['crew-sample', 'Batching · Checking the mix', 213.52, 2.6, 156.46, 211, 1.55, 154.2, 41],
+    ['crew-precast', 'Precast factory · Smoothing a panel', 271.42, 2.26, 186.74, 269, 1.48, 185.1, 45],
+    ['crew-yard', 'Casting yard · Tightening moulds', 244.41, 2.49, 285.42, 242.6, 1.51, 283, 44],
+    ['crew-grc-yard', 'GRC yard · Finishing steel', 493.05, 2.44, 293.31, 496, 1.46, 294.94, 42],
+    ['crew-stock', 'Storage yard · Checking stock', 243.6, 2.47, 364.92, 242.26, 1.67, 362, 42],
+    ['crew-forklift', 'Loading yard · Moving pallets', 1.28, 2.13, 309.48, 0, 1.78, 306, 43],
+    ['crew-lathe', 'Maintenance · Operating the lathe', 202.58, 2.12, 78.25, 204.75, 1.61, 76.07, 44],
+    ['crew-gate', 'Security · Checking a pass', 197.22, 2.78, 502.02, 194.5, 1.91, 504.26, 42],
+  ] as const
+  let teamIndex = -1
+  function clearTeam() {
+    if (teamIndex < 0) return
+    teamIndex = -1
+    $('hud').classList.remove('teamMode')
+    $('teamNav').hidden = true
+  }
+  function teamCamera(index: number) {
+    const i = (index + teamViews.length) % teamViews.length
+    const [key, title, x, h, z, a, b, c] = teamViews[i]
+    const fx = key === 'crew-forklift' ? forklifts[1].root.position.x : 0
+    $('aerialControls').hidden = true
+    lens = garden = ''
+    setInspection(false)
+    worker.position.set(x + fx, 0.16, z)
+    change('walk')
+    streetView = true
+    teamIndex = i
+    yaw = Math.atan2(a - x, z - c)
+    pitch = Math.atan2(h - b, Math.hypot(a - x, z - c))
+    $('teamNav').hidden = false
+    $('hud').classList.add('teamMode')
+    $('teamNo').textContent = i + 1 + ' / ' + teamViews.length
+    siteLanguage.set($('teamTitle'), title)
+    walkCamera()
+    draw()
+  }
+  $('seeTeam').onclick = () => teamCamera(0)
+  $('teamPrev').onclick = () => teamCamera(teamIndex - 1)
+  $('teamNext').onclick = () => teamCamera(teamIndex + 1)
+  $('teamExit').onclick = () => {
+    clearTeam()
+    walkCamera()
+    draw()
+  }
+  const hallViews = [
+    ['precast-entry', 'Casting hall', 244.12, 233.8, 0.116, -0.112],
+    ['precast-rebar', 'Rebar work', 242.98, 216.68, -0.544, 0.32],
+    ['precast-forms', 'Steel moulds', 244.29, 211.44, 0.803, 0.26],
+    ['precast-ties', 'Tying rebar', 238.98, 217.94, 0.665, 0.162],
+    ['precast-clamps', 'Mould clamps', 247.94, 207.974, -2.44, 0.372],
+    ['precast-crane', 'Crane hook', 244.08, 198.8, 0.545, -0.298],
+    ['precast-out', 'Look outside', 244.17, 212.36, Math.PI - 0.111, -0.126],
+  ] as const
+  let hallIndex = 0
+  function hallCamera(n: number) {
+    hallIndex = n
+    const [, , x, z, turn, tilt] = hallViews[n]
+    $('aerialControls').hidden = true
+    lens = garden = ''
+    setInspection(false)
+    yaw = turn
+    pitch = tilt
+    worker.position.set(x, 0.17, z)
+    change('walk')
+    siteLanguage.action($('yardView'), icon('camera'), hallViews[(n + 1) % hallViews.length][1])
+    highlight(2)
+  }
   function updateShop() {
-    const p = worker.position
+    const p = worker.position,
+      localAdmin = toRoom(p.x, p.z)
     const i =
       mode === 'walk'
         ? shops.findIndex(({ x, w, f, d }, k) =>
             k === gateIndex
               ? Math.abs(p.x - x) < w / 2 && p.z > 491 && p.z < 535
-              : k >= 5
-                ? Math.abs(p.x - x) < w / 2 && p.z > f - d && p.z < f + 10.4
-                : k === 4
-                  ? p.x > 170 && p.x < 257 && p.z > 67 && (p.z < 93 || (Math.abs(p.x - 185.65) < 4.2 && p.z < 98))
-                  : Math.abs(p.x - x) < w * 0.5 &&
-                    (k === 3
-                      ? p.z < 314 && p.z >= 290
-                      : k === 2
-                        ? p.z < 290 && p.z > 183
-                        : p.z < f + 11 && p.z > f - d),
+              : k === 6
+                ? Math.abs(localAdmin.x) < w / 2 && localAdmin.t < d && localAdmin.t > -16
+                : k >= 5
+                  ? Math.abs(p.x - x) < w / 2 && p.z > f - d && p.z < f + 10.4
+                  : k === 4
+                    ? p.x > 170 && p.x < 257 && p.z > 67 && (p.z < 93 || (Math.abs(p.x - 185.65) < 4.2 && p.z < 98))
+                    : Math.abs(p.x - x) < w * 0.5 &&
+                      (k === 3
+                        ? p.z < f && p.z >= f - d
+                        : k === 2
+                          ? p.z < 290 && p.z > 183
+                          : p.z < f + 11 && p.z > f - d),
           )
         : -1
     if (i !== inside) {
@@ -5534,13 +6505,11 @@ export async function startScene(): Promise<void> {
       $('hud').classList.toggle('indoors', i >= 0)
       siteLanguage.set(
         $('district'),
-        i >= 0
-          ? shops[i].name + (i >= 5 ? '' : i === 4 ? ' workshop' : i === 3 ? ' plant' : ' factory')
-          : 'Mina Abdullah',
+        i >= 0 ? shops[i].name + (i === 4 ? ' workshop' : i === 3 ? ' plant' : '') : 'Mina Abdullah',
       )
       for (let l of workLights) l.intensity = 0
       if (i >= 0) stamp([2, 4, 1, 10, 7, 5, 6, 8, 9][i])
-      $('yardView').hidden = i < 2
+      $('yardView').hidden = i < 2 && i !== 0
       $('motion').hidden = i >= 5 && !opsVisible && !gateVisible
       siteLanguage.action($('yardView'), icon(i >= 5 ? 'walk' : 'fly'), i >= 5 ? 'Entrance' : 'Outside')
     }
@@ -5548,29 +6517,35 @@ export async function startScene(): Promise<void> {
     const s = shops[i],
       j =
         i >= 5
-          ? roomNumber(i, p.x - s.x, s.f - p.z)
+          ? roomNumber(i, i === 6 ? localAdmin.x : p.x - s.x, i === 6 ? localAdmin.t : s.f - p.z)
           : i === 4
             ? p.x < 181 || p.z > 92
               ? -1
               : clamp(Math.floor((p.x - 183.5) / 17), 0, 3)
             : i === 3
-              ? p.x > 166
-                ? -1
-                : p.x > 158
-                  ? 0
-                  : p.x > 151
-                    ? 1
-                    : p.x > 142
+              ? p.z < 291 + plantShift.z
+                ? 1
+                : p.x > 151.75 + plantShift.x
+                  ? -1
+                  : p.x > 149 + plantShift.x || p.z > 306 + plantShift.z
+                    ? 0
+                    : p.x > 142 + plantShift.x
                       ? 2
                       : 3
               : i === 2
                 ? p.z < 195
                   ? -1
                   : clamp(Math.floor((p.z - 195) / 22), 0, 3)
-                : p.z > s.f - 3
+                : (i === 0 && p.x < 261.0) || p.z > s.f - 3
                   ? -1
                   : clamp(Math.round((s.f - 11 - p.z) / s.step), 0, 3)
     if (j !== station) {
+      if (i === 0)
+        siteLanguage.action(
+          $('yardView'),
+          icon('camera'),
+          hallViews[p.x >= 261 ? 0 : (hallIndex + 1) % hallViews.length][1],
+        )
       station = j
       $('replayBatch').hidden = j < 0 || i === 4
       $('benchView').hidden = i !== 4 || j < 0
@@ -5580,40 +6555,47 @@ export async function startScene(): Promise<void> {
       $('workLink').hidden = i < 4 || j >= 0
       const [title, detail, ref, caption] =
         j < 0
-          ? gateVisible
+          ? i === 0
             ? [
-                'Main gate',
-                'Walk into the security office or use the arrows to see trucks enter and leave.',
-                '001',
-                'RECAFCO yard',
+                'Casting hall',
+                'Workers tie steel bars into cages and fit them into moulds. The green cranes lift the finished pieces.',
+                '003',
+                'Precast factory',
               ]
-            : i >= 5
+            : gateVisible
               ? [
-                  s.name + ' entrance',
-                  'Walk up to the glass doors to open them. Use the arrows to visit each room.',
-                  '002',
-                  'Factory context',
+                  'Main gate',
+                  'Walk into the security office or use the arrows to see trucks enter and leave.',
+                  '001',
+                  'RECAFCO yard',
                 ]
-              : i === 4
+              : i >= 5
                 ? [
-                    'Maintenance workshop',
-                    'Follow the arrows to see how a conveyor is repaired.',
+                    s.name + ' entrance',
+                    'Walk up to the glass doors to open them. Use the arrows to visit each room.',
                     '002',
                     'Factory context',
                   ]
-                : i === 3
+                : i === 4
                   ? [
-                      'Batching plant',
-                      'Follow the path to the mixers. Select Close-up to see the machines from above.',
-                      '007',
-                      'Silos and aggregate bins',
+                      'Maintenance workshop',
+                      'Follow the arrows to see how a conveyor is repaired.',
+                      '002',
+                      'Factory context',
                     ]
-                  : [
-                      'Factory entrance',
-                      'Follow the marked path. Drag to look around or use the arrows to see each step.',
-                      i === 2 ? '015' : i ? '108' : '003',
-                      s.name + ' factory',
-                    ]
+                  : i === 3
+                    ? [
+                        'Batching plant',
+                        'Follow the path to the mixers. Select Close-up to see the machines from above.',
+                        '007',
+                        'Previous batching plant',
+                      ]
+                    : [
+                        'Factory entrance',
+                        'Follow the marked path. Drag to look around or use the arrows to see each step.',
+                        i === 2 ? '015' : i ? '108' : '003',
+                        s.name,
+                      ]
           : s.stations[j]
       siteLanguage.set($('stepLabel'), s.name + ' · ' + (j < 0 ? 'Entrance' : j + 1 + ' of 4'))
       siteLanguage.set($('stepName'), title)
@@ -5649,6 +6631,11 @@ export async function startScene(): Promise<void> {
       }
     }
     workLights.forEach((l, k) => {
+      if (i === 0 && p.x < 261) {
+        l.position.set([240.1, 248.2, 250.3][k], [6.01, 9.64, 7.1][k], p.z + [-4, -12, 6][k])
+        l.intensity = [74, 182, 104][k]
+        return
+      }
       if (i === gateIndex) {
         l.position.set(194.5 + [0, -3.08, 3.08][k], 4.87, k === 0 ? 504 : 509)
         l.intensity = [27, 17, 17][k]
@@ -5678,9 +6665,9 @@ export async function startScene(): Promise<void> {
             ? lights[k]
             : admin
               ? [
-                  [0, s.f - p.z + 3],
-                  [5.8, s.f - p.z + 4],
-                  [-5.8, s.f - p.z + 4],
+                  [0, localAdmin.t + 3],
+                  [5.8, localAdmin.t + 4],
+                  [-5.8, localAdmin.t + 4],
                 ][k]
               : j === 1
                 ? [
@@ -5693,7 +6680,10 @@ export async function startScene(): Promise<void> {
                     [4, 13],
                     [11, 14.7],
                   ][k]
-        l.position.set(s.x + (j === 3 && !admin ? -x : x), 4.927, s.f - t)
+        if (admin) {
+          const light = toSite(x, t)
+          l.position.set(light.x, 4.927, light.z)
+        } else l.position.set(s.x + (j === 3 ? -x : x), 4.927, s.f - t)
         l.intensity = (j < 1 ? [23, 18, 18] : [22, 17, 17])[k]
         return
       }
@@ -5704,7 +6694,7 @@ export async function startScene(): Promise<void> {
         return
       }
       if (i === 3) {
-        l.position.set([137, 147, 155][k], [5.72, 6.05, 4][k], [298.85, 298.85, 306][k])
+        l.position.set([137, 147, 149][k], [5.72, 6.05, 4][k], [298.85, 298.85, 306][k]).add(plantShift)
         l.intensity = [19, 19, 46][k]
         return
       }
@@ -5723,6 +6713,10 @@ export async function startScene(): Promise<void> {
     })
   }
   function visit(i: number, j = 0) {
+    if (i === 0 && j < 0) return hallCamera(0)
+    // An explicit destination takes precedence over the Walk button's
+    // starting point for the current aerial view.
+    $('aerialControls').hidden = true
     garden = ''
     setInspection(false)
     let s = shops[i]
@@ -5789,7 +6783,7 @@ export async function startScene(): Promise<void> {
     worker.position.set(
       s.x - (entry ? 0 : innerWidth < 650 ? -1 : j === 3 ? 2 : 0.6),
       0.17,
-      entry ? s.f + 9 : s.f - 14 - j * s.step + (innerWidth < 650 || j === 3 ? 9 : 7.7),
+      entry ? s.f + (i === 1 ? 5.9 : 9) : s.f - 14 - j * s.step + (innerWidth < 650 || j === 3 ? 9 : 7.7),
     )
     change('walk')
     highlight(i ? 4 : 2)
@@ -5897,7 +6891,7 @@ export async function startScene(): Promise<void> {
     const out = gateReview.lane
     siteLanguage.set($('gateDialog').querySelector('.close'), gatePaused ? 'Close ×' : 'Cancel ×')
     siteLanguage.set($('gateTitle'), out ? 'Truck leaving' : 'Truck entering')
-    const bay = tripId % 2 ? 'Crane 06' : 'Crane 03'
+    const bay = tripId % 2 ? 'Bay 02' : 'Bay 01'
     siteLanguage.set($('passName'), (out ? 'Exit slip · EX-0' : 'Pickup pass · IN-0') + (tripId + 1))
     siteLanguage.set(
       $('passCargo'),
@@ -5946,7 +6940,13 @@ export async function startScene(): Promise<void> {
         ? go(3)
         : visit(inside >= 5 ? 11 - inside : (inside + 1) % 5)
   $('yardView').onclick = () =>
-    inside >= 5 ? visit(inside, -1) : inside === 4 ? go(7, 'maintenance-exterior') : go(10, 'batching-overview')
+    inside === 0
+      ? hallCamera(worker.position.x >= 261 ? 0 : (hallIndex + 1) % hallViews.length)
+      : inside >= 5
+        ? visit(inside, -1)
+        : inside === 4
+          ? go(7, 'maintenance-exterior')
+          : go(10, 'batching-overview')
   $('workLink').onclick = () => {
     clearKeys()
     openPlan()
@@ -5993,7 +6993,12 @@ export async function startScene(): Promise<void> {
     $('progressDots').append(b)
   }
   all('[data-shop]').forEach(
-    (b) => (b.onclick = () => visit(+b.dataset.shop, b.dataset.shop === '3' ? 2 : b.dataset.shop === '2' ? 1 : 0)),
+    (b) =>
+      (b.onclick = () =>
+        visit(
+          +b.dataset.shop,
+          b.dataset.shop === '3' ? 2 : b.dataset.shop === '2' ? 1 : b.dataset.shop === '0' ? -1 : 0,
+        )),
   )
   const vehicleViews = [
     ['4×4 SUV', 'B02', 3.42, 1.47],
@@ -6010,7 +7015,7 @@ export async function startScene(): Promise<void> {
     return [name + ' · ' + id, b.cx, y, b.cz + b.side * 1.66, dx, 0.78, b.side * 5.49]
   }
   const lotViews = Object.freeze({
-    'hq-parking': ['Headquarters parking', 589, 5.4, 302.8, 0.65, 6.65, 39],
+    'hq-parking': ['Headquarters parking', 182, 5.4, 435.8, 0.65, 6.65, 39],
     parking: ['Main gate parking', 235.5, 2.76, 481.5, -9.64, 1.26, 7.7],
     shades: ['Covered parking', 236, 2.46, 487, -18, 15, 6],
     get cars() {
@@ -6068,9 +7073,385 @@ export async function startScene(): Promise<void> {
   }
   $('lotButton').onclick = () => landscapeView(parkingViewForSearch())
   $('greenery').onclick = () => landscapeView('palms')
+  // Fit the same footprint in the plan and the opposite drone orientation.
+  let yardFocus = false,
+    factoryFocus = false,
+    eastFocus = false,
+    frontFocus = false,
+    plantFocus = false,
+    detailKey = '',
+    boundaryFocus = false,
+    tilted = false
+  function aerialView(
+    reverse: boolean,
+    focus = false,
+    halls = false,
+    oblique = false,
+    east = false,
+    front = false,
+    plant = false,
+    boundary = false,
+    detail = '',
+  ) {
+    const resetDrive = detail !== detailKey || $('aerialControls').hidden
+    detailKey = detail
+    boundaryFocus = boundary
+    siteLanguage.set($('boundaryFocus'), boundary ? 'Whole site' : 'Fence')
+    $('boundaryFocus').hidden = halls || east || focus || front || plant
+    plantFocus = plant
+    siteLanguage.set($('plantFocus'), plant ? 'Whole site' : 'Workshop and batching')
+    $('plantFocus').hidden = halls || east || focus || front || boundary
+    frontFocus = front
+    siteLanguage.set($('frontFocus'), front ? 'Whole site' : 'HQ and gate')
+    $('frontFocus').hidden = halls || east || focus || plant || boundary
+    eastFocus = east
+    siteLanguage.set($('eastFocus'), east ? 'Whole site' : 'GRC factory and offices')
+    $('eastFocus').hidden = halls || focus || front || plant || boundary
+    const casting = detail.startsWith('pc-')
+    $('castingView').hidden = !halls
+    siteLanguage.set(
+      $('castingView'),
+      detail === 'pc-view'
+        ? 'Wide view'
+        : detail === 'pc-wide'
+          ? 'Yellow forklift'
+          : detail === 'pc-forklift'
+            ? 'Green cranes'
+            : detail === 'pc-cranes'
+              ? 'Casting beds'
+              : detail === 'pc-beds'
+                ? 'Yellow cranes'
+                : 'Casting yard',
+    )
+    factoryFocus = halls
+    tilted = oblique
+    siteLanguage.set($('factoryFocus'), halls ? 'Whole site' : 'Factories')
+    $('tiltFactory').hidden = !halls && !east && !front && !plant && !boundary
+    siteLanguage.set($('tiltFactory'), oblique ? 'View from above' : boundary ? 'Close-up' : 'Side view')
+    $('yardFocus').hidden = halls || east || front || plant || boundary
+    $('factoryFocus').hidden = focus || east || front || plant || boundary
+    yardFocus = focus
+    siteLanguage.set($('yardFocus'), focus ? 'Whole site' : 'Storage yard')
+    go(0, '', true)
+    $('tip').hidden = true
+    $('aerialControls').hidden = false
+    pickup.visible = detail.startsWith('driveway') || detail === 'operations-gate'
+    $('gateReplay').hidden = !pickup.visible
+    const grcView = detail.startsWith('grc-')
+    const opsView = detail.startsWith('ops-')
+    $('opsView').hidden = !east
+    siteLanguage.set(
+      $('opsView'),
+      detail === 'ops-view'
+        ? 'Courtyard'
+        : detail === 'ops-parking'
+          ? 'AC units'
+          : detail === 'ops-roof'
+            ? 'Office road'
+            : detail === 'ops-road'
+              ? 'Side door'
+              : 'Operations view',
+    )
+    $('grcView').hidden = !east
+    siteLanguage.set(
+      $('grcView'),
+      detail === 'grc-view'
+        ? 'Loading bays'
+        : detail === 'grc-bays'
+          ? 'Work yard'
+          : detail === 'grc-yard'
+            ? 'Wide view'
+            : 'GRC factory view',
+    )
+    $('aerialNames').hidden = (grcView || opsView) && oblique
+    $('sideGate').hidden = !east || detail === 'operations-gate'
+    if (resetDrive) driveStart = simulation - (detail === 'operations-gate' ? 17.4 : running ? 0 : 7)
+    driveIn(simulation)
+    $('flipSite').setAttribute('aria-pressed', String(reverse))
+    siteLanguage.set($('aerialNames'), show ? 'Hide names' : 'Show names')
+    const distance = focus ? Math.max(256, 363 / camera.aspect) : Math.min(1995, Math.max(637, 765 / camera.aspect))
+    const dir = reverse ? -1 : 1
+    if (focus) controls.target.set(223, 4, 379 + dir * 6)
+    else controls.target.set(380, 4, 278 + dir * (reverse ? -1 : 8))
+    camera.position.copy(controls.target).add(new V(0, distance, dir * 1.5))
+    if (boundary) {
+      if (oblique) {
+        controls.target.set(194.5 - dir * 15, 3.2, 508)
+        camera.position.set(194.5 - dir * 35, 4.6, 520.5)
+      } else {
+        const clearance = Math.max(0.52, 1 - 245 / innerHeight)
+        const height = Math.min(1995, Math.max(496 / clearance, 704 / camera.aspect))
+        controls.target.set(382, 3, 276.5 + dir * height * 0.031)
+        camera.position.copy(controls.target).add(new V(0, height, dir * 1.5))
+      }
+    }
+    if (plant) {
+      const zoom = Math.max(1, 1.48 / camera.aspect)
+      controls.target.set(oblique ? 211 : 224, 5, oblique ? 137 : 115)
+      camera.position
+        .copy(controls.target)
+        .add(oblique ? new V(dir * 52, 109, dir * 113).multiplyScalar(zoom) : new V(0, 204 * zoom, dir * 1.5))
+    }
+    if (front) {
+      const zoom = Math.max(1, 1.59 / camera.aspect)
+      controls.target.set(199, 4, oblique ? 478 : 439)
+      camera.position
+        .copy(controls.target)
+        .add(oblique ? new V(dir * 47, 102, dir * 124).multiplyScalar(zoom) : new V(0, 223 * zoom, dir * 1.5))
+    }
+    if (east) {
+      const zoom = Math.max(1, 1.38 / camera.aspect)
+      // Long-lens plan view limits roof displacement relative to grade.
+      const magnification = Math.min(3.7, 1920 / (263 * zoom))
+      if (!oblique) {
+        camera.fov = 2 * T.MathUtils.radToDeg(Math.atan(Math.tan(T.MathUtils.degToRad(26)) / magnification))
+        camera.updateProjectionMatrix()
+      }
+      controls.target.set(oblique ? 563 : 532, 5, (oblique ? 230 : 235) + dir * 5)
+      camera.position
+        .copy(controls.target)
+        .add(
+          oblique
+            ? new V(dir * 110, 57, dir * 12).multiplyScalar(zoom)
+            : new V(0, 263 * magnification * zoom, dir * 1.5),
+        )
+    }
+    if (halls) {
+      const zoom = Math.max(1, 1.55 / camera.aspect)
+      controls.target.set(221, 5, 217 + dir * 6)
+      camera.position
+        .copy(controls.target)
+        .add(oblique ? new V(dir * 39, 154, dir * 164).multiplyScalar(zoom) : new V(0, 243 * zoom, dir * 1.5))
+    }
+    if (casting) {
+      const [x, y, z, a, b, c, fov] =
+        detail === 'pc-wide'
+          ? [226.6, 2.4, 279, 237.8, 18.9, 345, 42]
+          : detail === 'pc-forklift'
+            ? [232.5, 1.79, 306, 222, 5.49, 318, 39]
+            : detail === 'pc-cranes'
+              ? [248, 7.5, 277, 251, 11.8, 311, 40]
+              : detail === 'pc-beds'
+                ? [250, 1.1, 275, 244, 5.4, 294, 50]
+                : detail === 'pc-yellow'
+                  ? [287, 5.9, 263, 274, 16, 310, 43]
+                  : [257, 7.7, 274, 245, 18.8, 334, 43]
+      controls.minDistance = 3.5
+      controls.target.set(x, y, z)
+      camera.fov = oblique ? fov : 48
+      camera.updateProjectionMatrix()
+      if (oblique)
+        camera.position
+          .copy(controls.target)
+          .addScaledVector(new V(dir * (a - x), b - y, dir * (c - z)), Math.max(1, 1.45 / camera.aspect))
+      else camera.position.set(283, Math.max(146, 154 / camera.aspect), 252 + dir)
+    } else if (detail) {
+      const zoom = Math.max(1, 1.35 / camera.aspect)
+      const gate = detail === 'operations-gate'
+      if (gate) controls.target.set(536.4, 1.72, 193.7)
+      else controls.target.set(598, 4, 288)
+      const offset = oblique
+        ? gate
+          ? new V(dir * 22, 11.2, -dir * 4)
+          : new V(dir * 49, 37, -dir * 28)
+        : new V(0, gate ? 215 : 349, dir * 1.5)
+      camera.position.copy(controls.target).add(offset.multiplyScalar(zoom))
+      if (opsView) {
+        if (detail === 'ops-steps') controls.minDistance = 2.8
+        const [x, y, z, a, b, c, fov] =
+          detail === 'ops-steps'
+            ? [stepsX + 0.5, 1.52, stepsZ + 0.28, stepsX + 8.1, 4.82, stepsZ + 3.6, 36]
+            : detail === 'ops-roof'
+              ? [422, 7, 212, 455, 68, 248, 47]
+              : detail === 'ops-parking'
+                ? [413, 6, 219, 450, 19, 221.5, 33]
+                : detail === 'ops-road'
+                  ? [428, 4, 204, 475, 23, 181, 36]
+                  : [428, 5.1, 212, 551, 40, 215, 18.8]
+        controls.target.set(x, y, z)
+        if (oblique) {
+          camera.fov = fov
+          camera.updateProjectionMatrix()
+          camera.position
+            .copy(controls.target)
+            .addScaledVector(new V(dir * (a - x), b - y, dir * (c - z)), Math.max(1, 1.57 / camera.aspect))
+        } else camera.position.set(x, 100 * Math.max(1, 1.23 / camera.aspect), z + 1.5 * dir)
+      }
+      if (grcView) {
+        const [x, y, z, a, b, c, fov] =
+          detail === 'grc-yard'
+            ? [514, 1, 254, 605, 62, 240, 40]
+            : detail === 'grc-bays'
+              ? [468, 7, 247, 548, 40, 180, 29]
+              : detail === 'grc-wide'
+                ? [471, 6, 251, 627, 57, 171, 31]
+                : [466, 6, 249, 595, 55, 211, 32]
+        controls.target.set(x, y, z)
+        if (oblique) {
+          camera.fov = fov
+          camera.updateProjectionMatrix()
+          camera.position
+            .copy(controls.target)
+            .addScaledVector(new V(dir * (a - x), b - y, dir * (c - z)), Math.max(1, 1.65 / camera.aspect))
+        } else camera.position.set(x, 220 * zoom, z + 1.5 * dir)
+      }
+      if (detail.startsWith('driveway')) {
+        const [x, z] = drivePoint(oblique ? 54 : 49, 7)
+        controls.target.set(x, 1, z)
+        const [u, v] = drivePoint((oblique ? 54 : 49) + dir * 46, 7 + dir * 61)
+        camera.position
+          .copy(controls.target)
+          .add(
+            (oblique ? new V(u - x, 68, v - z) : new V(0, 328, dir * 1.5)).multiplyScalar(
+              Math.max(1, 1.53 / camera.aspect),
+            ),
+          )
+      }
+    }
+    controls.update()
+    draw()
+  }
+  $('gateReplay').onclick = () => {
+    if (!running) $('motion').click()
+    driveStart = simulation - (detailKey === 'operations-gate' ? 17.4 : 0)
+    driveIn(simulation)
+    draw()
+  }
+  const castingViews = ['pc-view', 'pc-wide', 'pc-forklift', 'pc-cranes', 'pc-beds', 'pc-yellow']
+  $('castingView').onclick = () =>
+    openView(castingViews[(castingViews.indexOf(detailKey) + 1) % castingViews.length])
+  $('opsView').onclick = () =>
+    openView(
+      detailKey === 'ops-view'
+        ? 'ops-parking'
+        : detailKey === 'ops-parking'
+          ? 'ops-roof'
+          : detailKey === 'ops-roof'
+            ? 'ops-road'
+            : detailKey === 'ops-road'
+              ? 'ops-steps'
+              : 'ops-view',
+    )
+  $('grcView').onclick = () =>
+    openView(
+      detailKey === 'grc-view'
+        ? 'grc-bays'
+        : detailKey === 'grc-bays'
+          ? 'grc-yard'
+          : detailKey === 'grc-yard'
+            ? 'grc-wide'
+            : 'grc-view',
+    )
+  $('sideGate').onclick = () => openView('operations-gate')
+  $('mapAerial').onclick = () => {
+    $('plan').close()
+    aerialView(false)
+  }
+  $('flipSite').onclick = () =>
+    aerialView(
+      $('flipSite').getAttribute('aria-pressed') !== 'true',
+      yardFocus,
+      factoryFocus,
+      tilted,
+      eastFocus,
+      frontFocus,
+      plantFocus,
+      boundaryFocus,
+      detailKey,
+    )
+  $('yardFocus').onclick = () => aerialView($('flipSite').getAttribute('aria-pressed') === 'true', !yardFocus)
+  $('factoryFocus').onclick = () =>
+    aerialView($('flipSite').getAttribute('aria-pressed') === 'true', false, !factoryFocus)
+  $('eastFocus').onclick = () =>
+    aerialView($('flipSite').getAttribute('aria-pressed') === 'true', false, false, false, !eastFocus)
+  $('boundaryFocus').onclick = () =>
+    aerialView(
+      $('flipSite').getAttribute('aria-pressed') === 'true',
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      !boundaryFocus,
+    )
+  $('plantFocus').onclick = () =>
+    aerialView(
+      $('flipSite').getAttribute('aria-pressed') === 'true',
+      false,
+      false,
+      false,
+      false,
+      false,
+      !plantFocus,
+    )
+  $('frontFocus').onclick = () =>
+    aerialView($('flipSite').getAttribute('aria-pressed') === 'true', false, false, false, false, !frontFocus)
+  $('tiltFactory').onclick = () =>
+    aerialView(
+      $('flipSite').getAttribute('aria-pressed') === 'true',
+      false,
+      factoryFocus,
+      !tilted,
+      eastFocus,
+      frontFocus,
+      plantFocus,
+      boundaryFocus,
+      detailKey,
+    )
+  $('aerialNames').onclick = () => $('names').click()
   function openView(key: string) {
     for (const d of all<HTMLDialogElement>('dialog[open]')) d.close()
+    const team = teamViews.findIndex((view) => view[0] === key)
+    if (team >= 0) return teamCamera(team)
+    const hallView = hallViews.findIndex(([route]) => route === key)
+    if (hallView >= 0) return hallCamera(hallView)
+    if (castingViews.includes(key)) return aerialView(false, false, true, true, false, false, false, false, key)
+    if (
+      [
+        'ops-view',
+        'ops-parking',
+        'ops-roof',
+        'ops-road',
+        'ops-steps',
+        'grc-view',
+        'grc-bays',
+        'grc-yard',
+        'grc-wide',
+        'admin-view',
+        'admin-plan',
+        'operations-gate',
+        'driveway',
+        'driveway-plan',
+      ].includes(key)
+    )
+      return aerialView(false, false, false, !key.endsWith('-plan'), true, false, false, false, key)
+    if (key === 'apron' || key === 'apron-side') return aerialView(false, false, false, key === 'apron-side', true)
+    if (key === 'fence' || key === 'fence-close')
+      return aerialView(false, false, false, key === 'fence-close', false, false, false, true)
+    if (key === 'plant' || key === 'plant-side')
+      return aerialView(key === 'plant', false, false, key === 'plant-side', false, false, true)
+    if (key === 'front' || key === 'front-side')
+      return aerialView(key === 'front', false, false, key === 'front-side', false, true)
+    if (key === 'east' || key === 'east-side')
+      return aerialView(key === 'east', false, false, key === 'east-side', true)
+    if (key === 'factories' || key === 'factory-side')
+      return aerialView(key === 'factories', false, true, key === 'factory-side')
+    if (key === 'stock') return aerialView(true, true)
+    if (key === 'factory-map') {
+      aerialView(false)
+      controls.target.set(353, 0, 271)
+      camera.position
+        .copy(controls.target)
+        .add(new V(0, 490, 220).multiplyScalar(Math.max(1, 1.48 / camera.aspect)))
+      controls.update()
+      draw()
+      return
+    }
+    if (key === 'aerial' || key === 'drone') return aerialView(key === 'drone')
     if (key === 'palms' || key === 'trees' || Object.hasOwn(lotViews, key)) return landscapeView(key)
+    if (key === 'mobile-loading' || key === 'bay-2') return followTruck(35, 1)
+    if (key === 'bay-1') return followTruck(35, 0)
     if (key === 'trailer') {
       tripSpeed = 1
       return followTruck(13)
@@ -6129,20 +7510,28 @@ export async function startScene(): Promise<void> {
   }
   function walkCamera() {
     let p = worker.position
+    const lift = stepsLift(p.x, p.z)
+    if (Math.abs(p.x - stepsX) < 4 && Math.abs(p.z - stepsZ) < 3) p.y = 0.15 + lift
     updateShop()
     moveDoors(p.x, p.z)
     const fov =
-      inside === gateIndex && station === 3
-        ? 82
-        : inside >= 5
-          ? clamp(70 + (1 - camera.aspect) * 44, 70, 94)
-          : inside === 4
-            ? clamp((inspect ? 50 : 62) + (0.97 - camera.aspect) * 54, inspect ? 50 : 62, 91)
-            : inside === 3
-              ? clamp((inspect ? 54 : 65) + (0.98 - camera.aspect) * 46, inspect ? 54 : 65, 91)
-              : inside === 2
-                ? clamp(62 + (0.85 - camera.aspect) * 49, 62, 84)
-                : 62
+      teamIndex >= 0
+        ? clamp(teamViews[teamIndex][8] + (1.29 - camera.aspect) * 35, teamViews[teamIndex][8], 78)
+        : inside === gateIndex && station === 3
+          ? 82
+          : inside >= 5
+            ? clamp(70 + (1 - camera.aspect) * 44, 70, 94)
+            : inside === 4
+              ? clamp((inspect ? 50 : 62) + (0.97 - camera.aspect) * 54, inspect ? 50 : 62, 91)
+              : inside === 3
+                ? clamp((inspect ? 54 : 65) + (0.98 - camera.aspect) * 46, inspect ? 54 : 65, 91)
+                : inside === 2
+                  ? clamp(62 + (0.85 - camera.aspect) * 49, 62, 84)
+                  : inside === 0 && p.x < 261
+                    ? hallIndex === 3 || hallIndex === 4
+                      ? clamp((hallIndex === 3 ? 29 : 52) + (1.3 - camera.aspect) * 44, 29, 81)
+                      : clamp(62 + (1 - camera.aspect) * 38, 62, 84)
+                    : 62
     if (camera.fov !== fov) {
       camera.fov = fov
       camera.updateProjectionMatrix()
@@ -6160,17 +7549,21 @@ export async function startScene(): Promise<void> {
               y:
                 inside < 0 &&
                 streetView &&
-                ((p.z > 475 && p.z < 501) || (p.x > 554 && p.x < 618 && p.z > 304 && p.z < 322))
+                ((p.z > 475 && p.z < 501) || (p.x > 157 && p.x < 214 && p.z > 438 && p.z < 455))
                   ? 2.19
                   : 2.53,
               z: p.z,
             }
+      // Ease to pedestrian eye level for headroom under the steel lintel.
+      const range = Math.hypot(p.x - stepsX, p.z - stepsZ)
+      if (teamIndex >= 0) eye.y = teamViews[teamIndex][3]
+      eye.y += lift - 0.69 * clamp((10 - range) / 4, 0, 1)
       camera.position.set(eye.x, eye.y, eye.z)
       controls.target.set(eye.x + dx, eye.y - Math.tan(pitch), eye.z + dz)
       camera.lookAt(controls.target)
       return
     }
-    controls.target.set(p.x, 1.62, p.z)
+    controls.target.set(p.x, 1.62 + lift, p.z)
     let length = dist
     for (let t = 0.35; t < dist; t += 0.26)
       if (blocked(p.x - dx * t, p.z - dz * t)) {
@@ -6178,10 +7571,28 @@ export async function startScene(): Promise<void> {
         break
       }
     worker.visible = length > 2.05
-    camera.position.set(p.x - dx * length, 1.62 + pitch * length, p.z - dz * length)
+    camera.position.set(p.x - dx * length, 1.62 + lift + pitch * length, p.z - dz * length)
     camera.lookAt(controls.target)
   }
   function blocked(x, z) {
+    if (cabinBlocked(x, z) || sliding.blocked(x, z)) return true
+    if (x > 522 && x < 549 && z > 183 && z < 209 && gateBlocked(x, z)) return true
+    if (x > 558 && x < 635 && z > 251 && z < 319) {
+      if (inService(x, z)) return true
+      const q = toRoom(x, z),
+        u = adminX + q.x,
+        v = officeShops[1].f - q.t
+      if (adminObstacles.some(([a, b, c, d]) => u > a && u < b && v > c && v < d)) return true
+    }
+    for (const { root, pallet, axis } of forklifts) {
+      const across = axis === 'x' ? z - root.position.z : x - root.position.x
+      const along = (axis === 'x' ? x : z) - root.position[axis]
+      if (
+        Math.abs(across) < 1.5 &&
+        ((along > -2.32 && along < 4.27) || Math.abs(along + root.position[axis] - pallet.position[axis]) < 1.24)
+      )
+        return true
+    }
     if (x > 174 && x < 348 && z > 397) {
       const p = gateTruck.truck.worldToLocal(new V(x, 0, z))
       if (Math.abs(p.x) < 2.52 && p.z > -2.78 && p.z < 6.52) return true
@@ -6198,9 +7609,62 @@ export async function startScene(): Promise<void> {
     return obstacles.some((b) => x > b[0] && x < b[1] && z > b[2] && z < b[3])
   }
   function change(next) {
-    streetView = next === 'walk' && !!garden
-    if (streetView && garden === 'hq-parking') {
-      worker.position.set(589, 0.28, 318.12)
+    clearTeam()
+    const castingWalk = next === 'walk' && !$('aerialControls').hidden && detailKey.startsWith('pc-')
+    const officeWalk = next === 'walk' && !$('aerialControls').hidden && detailKey.startsWith('ops-')
+    const grcWalk = next === 'walk' && !$('aerialControls').hidden && detailKey.startsWith('grc-')
+    pickup.visible = false
+    sliding.set(0, 0)
+    $('aerialControls').hidden = true
+    $('fenceTrace').hidden = true
+    const loadingWalk =
+      next === 'walk' && ['batching-yard', 'batching-road', 'batching-load', 'batching-stock'].includes(lens)
+    const yardWalk = next === 'walk' && ['red-crane', 'yellow-crane', 'forklift-1', 'forklift-2'].includes(lens)
+    streetView = next === 'walk' && (!!garden || yardWalk)
+    if (loadingWalk) {
+      worker.position.set(198, 0.23, 173)
+      streetView = true
+      yaw = Math.atan2(5, -17)
+      pitch = -0.24
+    } else if (castingWalk) {
+      if (detailKey === 'pc-forklift') worker.position.set(221.5, 0.16, 309)
+      else worker.position.set(detailKey === 'pc-yellow' ? 290 : 244, 0.16, 300)
+      streetView = true
+      yaw = detailKey === 'pc-forklift' ? 1.09 : 0
+      pitch = -0.14
+    } else if (officeWalk && detailKey === 'ops-steps') {
+      worker.position.set(stepsX + 6.2, 0.15, stepsZ)
+      yaw = -Math.PI / 2
+      pitch = 0.135
+      streetView = true
+    } else if (officeWalk) {
+      worker.position.set(418, 0.19, 218.96)
+      yaw = 0
+      pitch = -0.147
+      streetView = true
+    } else if (grcWalk) {
+      worker.position.set(450, 0.19, 220.8)
+      yaw = Math.PI
+      pitch = -0.12
+      streetView = true
+    } else if (yardWalk) {
+      const fork = focusedLift()
+      const [x, z] =
+        lens === 'red-crane'
+          ? [153, 350]
+          : lens === 'yellow-crane'
+            ? [119, 445]
+            : lens === 'forklift-2'
+              ? [221.5, 309]
+              : [fork.root.position.x + 3.4, fork.root.position.z + 4.9]
+      worker.position.set(x, 0.21, z)
+      yaw =
+        lens === 'forklift-2'
+          ? 1.09
+          : Math.atan2(views3[lens][2] - x, z - (fork ? fork.root.position.z + 1.2 : views3[lens][4]))
+      pitch = lens.startsWith('forklift') ? 0.094 : -0.22
+    } else if (streetView && garden === 'hq-parking') {
+      worker.position.set(182, 0.28, 451.12)
       yaw = 0
       pitch = -0.054
     } else if (streetView && Object.hasOwn(lotViews, garden)) {
@@ -6254,11 +7718,13 @@ export async function startScene(): Promise<void> {
       if (inside >= 0)
         siteLanguage.set(
           $('district'),
-          shops[inside].name +
-            (inside >= 5 ? '' : inside === 4 ? ' workshop' : inside === 3 ? ' plant' : ' factory'),
+          shops[inside].name + (inside === 4 ? ' workshop' : inside === 3 ? ' plant' : ''),
         )
     } else updateShop()
     draw()
+  }
+  function focusedLift() {
+    return lens === 'forklift-1' ? forklifts[0] : lens === 'forklift-2' ? forklifts[1] : null
   }
   function destination(i) {
     const [, x, y, z, a, b, c] = lens ? views3[lens].slice(1) : places[i],
@@ -6273,6 +7739,13 @@ export async function startScene(): Promise<void> {
         ),
       )
       .add(target)
+    const follow = focusedLift()
+    if (follow) {
+      const axis = follow.axis
+      const shift = follow.root.position[axis] + 1.09 - target[axis]
+      target[axis] += shift
+      position[axis] += shift
+    }
     return { target, position }
   }
   function highlight(i) {
@@ -6299,23 +7772,34 @@ export async function startScene(): Promise<void> {
     highlight(i)
     lens = preset || (i === 1 ? 'batching-overview' : i === 3 ? 'yard' : '')
     if (lens) {
+      const yard = views3[lens][0] === 3
+      if (yard) controls.minDistance = 3.5
       $('yardTrip').hidden = lens !== 'yard'
+      $('compare').hidden = !views3[lens][8]
       $('inspection').hidden = false
       $('inspection')
         .querySelectorAll<HTMLElement>('[data-shop]')
         .forEach((b) => {
-          b.hidden = (lens === 'maintenance-exterior') !== (b.dataset.shop === '4')
+          b.hidden =
+            yard ||
+            (lens.startsWith('batching-')
+              ? b.dataset.shop !== '3'
+              : (lens === 'maintenance-exterior') !== (b.dataset.shop === '4'))
         })
       $('tip').hidden = true
       siteLanguage.set($('district'), views3[lens][1])
-      all('#inspection button').forEach((b) => b.classList.toggle('selected', b.dataset.lens === lens))
+      all('#inspection button').forEach((b) => {
+        if (b.dataset.lens) b.hidden = yard && views3[b.dataset.lens][0] !== 3
+        b.classList.toggle('selected', b.dataset.lens === lens)
+      })
       requestAnimationFrame(() =>
         $('inspection').querySelector('.selected')?.scrollIntoView({ block: 'nearest', inline: 'center' }),
       )
       const entry = views3[lens]
-      let file = 'ref' + entry[8] + '.jpg'
-      $('actual').src = assetURL(file)
-      siteLanguage.set($('originalName'), entry[9])
+      if (entry[8]) {
+        $('actual').src = assetURL('ref' + entry[8] + '.jpg')
+        siteLanguage.set($('originalName'), entry[9])
+      }
     }
     if (instant) {
       let dest = destination(i)
@@ -6414,6 +7898,12 @@ export async function startScene(): Promise<void> {
     (b) =>
       (b.onclick = () => {
         const next = b.dataset.mode
+        if (
+          next === 'walk' &&
+          lens.startsWith('batching-') &&
+          !['batching-yard', 'batching-road', 'batching-load', 'batching-stock'].includes(lens)
+        )
+          return visit(3, -1)
         if (streetView && next === 'walk' && inside < 0) {
           streetView = false
           pitch = -0.094
@@ -6567,13 +8057,12 @@ export async function startScene(): Promise<void> {
     if (!x && !z) {
       if (mode === 'walk' && stride !== 0) {
         stride = 0
-        for (let { arm, leg } of limbs) {
-          leg.rotation.x = arm.rotation.x = 0
-        }
+        visitor.pose(true)
         draw()
       }
       return
     }
+    clearTeam()
     if (inspect) {
       setInspection(false)
       let pose = inspectionPose(station, false)
@@ -6593,15 +8082,12 @@ export async function startScene(): Promise<void> {
       dx /= steps
       dz /= steps
       for (let j = 0; j < steps; j++) {
-        if (!blocked(p.x + dx, p.z)) p.x = clamp(p.x + dx, 64, 690)
+        if (!blocked(p.x + dx, p.z)) p.x = clamp(p.x + dx, 64, 704)
         if (!blocked(p.x, p.z + dz)) p.z = clamp(p.z + dz, 39, 534)
       }
       worker.rotation.y = Math.atan2(-dx, -dz)
       stride += speed * 2.5
-      for (let { arm, leg, s } of limbs) {
-        leg.rotation.x = Math.sin(stride) * s * 0.56
-        arm.rotation.x = -Math.sin(stride) * s * 0.49
-      }
+      visitor.pose(true, Math.sin(stride))
       walkCamera()
     } else {
       anim = null
@@ -6700,7 +8186,7 @@ export async function startScene(): Promise<void> {
     camera.fov = mobile ? Math.min(95, fov + 27) : fov
     camera.updateProjectionMatrix()
     camera.lookAt(controls.target)
-    const gantry = bay ? '06' : '03',
+    const bayNumber = bay ? '02' : '01',
       n = p[14] + 1
     const phase =
       u < 2
@@ -6713,8 +8199,8 @@ export async function startScene(): Promise<void> {
               ? 'Entering the factory'
               : u < 27
                 ? Math.abs(p[4]) > 0.1
-                  ? 'Turning toward crane ' + gantry
-                  : 'Driving to crane ' + gantry
+                  ? 'Turning toward bay ' + bayNumber
+                  : 'Driving to bay ' + bayNumber
                 : u < 30
                   ? 'Parking under the crane'
                   : u < 60
@@ -6747,7 +8233,7 @@ export async function startScene(): Promise<void> {
       tripEnded = true
       if (running) $('motion').click()
     }
-    siteLanguage.set($('tripID'), tripName(tripId) + '  /  Bay ' + gantry)
+    siteLanguage.set($('tripID'), tripName(tripId) + '  /  Bay ' + bayNumber)
     siteLanguage.set($('tripPhase'), phase)
     $('tripTime').value = u
     siteLanguage.set($('tripTime'), phase, 'aria-valuetext')
@@ -6825,6 +8311,18 @@ export async function startScene(): Promise<void> {
       controls.target.copy(pose.target)
       controls.update()
     }
+    if (mode === 'fly' && !$('aerialControls').hidden)
+      return aerialView(
+        $('flipSite').getAttribute('aria-pressed') === 'true',
+        yardFocus,
+        factoryFocus,
+        tilted,
+        eastFocus,
+        frontFocus,
+        plantFocus,
+        boundaryFocus,
+        detailKey,
+      )
     if (mode === 'fly' && active === 0) {
       anim = null
       let a = destination(0)
@@ -6851,6 +8349,7 @@ export async function startScene(): Promise<void> {
     last = now
     if (!document.querySelector('dialog[open]')) {
       if (mode === 'tour' && !paused) tour(Math.min(1, (now - prev) / 1000))
+      if (mode === 'walk' && sliding.walk(worker.position.x, worker.position.z, dt, now * 0.001)) draw()
       if (mode === 'walk' || mode === 'fly') move(dt)
       if (anim) {
         let p = clamp((now - anim.start) / 1450, 0, 1)
@@ -6865,6 +8364,12 @@ export async function startScene(): Promise<void> {
     if (running && (opsPanel.open || !document.querySelector('dialog[open]')) && now - operationFrame > 31) {
       let freeze = false
       if (mode === 'walk') {
+        for (const { root, axis } of forklifts) {
+          const side = axis === 'x' ? 'z' : 'x'
+          const along = worker.position[axis] - root.position[axis]
+          if (Math.abs(worker.position[side] - root.position[side]) < 1.68 && along > -3.6 && along < 5.53)
+            freeze = true
+        }
         const p = gateTruck.truck.worldToLocal(worker.position.clone())
         if (Math.abs(p.x) < 2.79 && p.z > 5.9 && p.z < 9.1) freeze = true
       }
@@ -6874,7 +8379,21 @@ export async function startScene(): Promise<void> {
         if (mode === 'dispatch') gateClock += delta * (tripSpeed - 1)
       }
       operationFrame = now
+      const follow = teamViews[teamIndex]?.[0] === 'crew-forklift' ? forklifts[1] : focusedLift()
+      const axis = follow?.axis ?? 'z'
+      const before = follow?.root.position[axis] ?? 0
       operate(simulation)
+      if (follow) {
+        const dz = follow.root.position[axis] - before
+        if (teamIndex >= 0) worker.position[axis] += dz
+        if (anim) {
+          anim.position[axis] += dz
+          anim.target[axis] += dz
+        } else {
+          camera.position[axis] += dz
+          controls.target[axis] += dz
+        }
+      }
       if (mode === 'dispatch') tripCamera()
       draw()
       if (!software && (camera.position.y < 150 || now - lastShadow > 450)) {
@@ -6898,6 +8417,7 @@ export async function startScene(): Promise<void> {
     if (cache) cache.key = ''
     draw()
   })
+  lightingReady = true
   lighting()
   change('intro')
   resize()

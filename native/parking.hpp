@@ -1,6 +1,6 @@
 // Frontage parking, in model units. Each bay is four units wide. Adjacent
 // modules of three share a cantilever shade. Gaps line up across the aisle.
-constexpr int gateStalls=120,hqStalls=10,stalls=gateStalls+hqStalls;
+constexpr int gateStalls=42,hqStalls=10,stalls=gateStalls+hqStalls;
 extern "C" int parkingCount(){return stalls;}
 constexpr double carHalfLength[]={2.95,2.83,2.65,3.10,2.64,3.08};
 constexpr double carHalfWidth[]={1.50,1.39,1.41,1.52,1.40,1.48};
@@ -13,11 +13,14 @@ extern "C" float* parkingPlan(){
  constexpr int types[]={0,1,2,0,3,1,2,5,4,0,1,2,3,0};
  constexpr int colors[]={0,0,0,0,0,1,1,2,2,3,4,4,5,6,7,8};
  for(int id=0;id<stalls;id++){
-  int row=id/60,slot=id%60,bank=slot>=24,index=slot-24*bank;
+  // Two banks flank security. The rear west row is shorter so the
+  // adjacent slab lanes can reach the public-road tree belt.
+  const int slot=id<24?id+12:id<30?id-24+78:id-30+84;
+  int row=slot/60,bank=slot%60>=24,index=slot%60-24*bank;
   int module=index/3;
   double start=(bank?215:74)+4*(module/4);
   double x=start+2+4*index,z=row?495.9:480.8;
-  bool shade=module%4!=3;
+  bool shade=bank ? (row?module==1||module==2:module<2) : row&&module==6;
   unsigned r=sample(2931+id);
   int kind=types[r%14],color=colors[(r>>8)%16];
   bool occupied=(r>>16)%100<81;
@@ -29,12 +32,12 @@ extern "C" float* parkingPlan(){
    kind=entry[row][index];color=finishes[row][index];occupied=kind>=0;
    forward=index!=2&&index!=9;
   }
-  // Two open banks beside the path to the headquarters doors at X=589.
+  // Two open banks beside the path to the headquarters doors at X=182.
   if(id>=gateStalls){
    constexpr int cars[hqStalls]={3,-1,0,1,2,1,0,-1,4,2};
    constexpr int paint[hqStalls]={0,0,1,5,2,0,4,0,6,1};
    const int j=id-gateStalls;
-   x=568+4*j+(j>=5?6:0);z=309.25;row=0;shade=false;
+   x=161+4*j+(j>=5?6:0);z=442.25;row=0;shade=false;
    kind=cars[j];color=paint[j];occupied=kind>=0;
    forward=j!=0&&j!=4&&j!=9;
   }
@@ -56,8 +59,8 @@ int checkParking(){
  int hqUsed=0;
  for(int id=0;id<stalls;id++){
   const auto& p=parkingData[id];
-  if(id>=gateStalls && (p[5]||std::abs(p[0]-589)<5||p[1]!=309.25))return 44;
-  if(p[0]>172&&p[0]<217)return 40;
+  if(id>=gateStalls && (p[5]||std::abs(p[0]-182)<5||p[1]!=442.25))return 44;
+  if(id<gateStalls&&p[0]>172&&p[0]<217)return 40;
   if(p[5])covered++;
   if(p[3]<0)continue;
   used++;counts[int(p[3])]++;
@@ -66,12 +69,12 @@ int checkParking(){
   double depth=p[9]*c+p[10]*s+std::abs(p[7]-p[1]);
   if(width>=1.79||depth>=3.3||p[11]>=3.46)return 41;
   if(id>=gateStalls){
-   if(p[1]-depth<305.5||p[1]+depth>313||std::abs(p[0]-589)-width<3)return 45;
+   if(p[1]-depth<438.5||p[1]+depth>446||std::abs(p[0]-182)-width<3)return 45;
    hqUsed++;continue;
   }
   if(p[2]==0?p[1]+depth>484.28:p[1]-depth<492.42)return 42;
  }
- if(hqUsed!=8||covered!=90)return 46;
+ if(hqUsed!=8||covered!=15)return 46;
  printf("Headquarters: %d uncovered bays, %d vehicles, clear walkway.\n",hqStalls,hqUsed);
  for(auto n:counts)if(n==0)return 43;
  printf("Parking checked: %d bays, %d shaded, %d vehicles. Types",stalls,covered,used);

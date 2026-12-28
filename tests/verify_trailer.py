@@ -7,6 +7,54 @@ with sync_playwright() as p:
  t.on('pageerror',lambda e:print(e))
  checks="""
  window.verify=()=>{
+  const overlaps=(x,z,w,d)=>stock.some(b=>Math.abs(x-b.x)<(w+b.w)/2 && Math.abs(z-b.z)<(d+b.d)/2)
+  if(stock.length<230)throw Error('Missing storage rows')
+  for (const x of railCenters)if(overlaps(x,382,3,145))throw Error('Blocked crane runway '+x)
+  for(const [k,{body}] of gantries.entries())if(Math.abs(body.position.z-[357,360][k])>0.05)throw Error('Gantry start '+k)
+  aerialView(true,true)
+  if(!yardFocus||camera.position.z>controls.target.z)throw Error('Yard photo orientation')
+  $('flipSite').click()
+  if(!yardFocus||camera.position.z<controls.target.z)throw Error('Yard rotation')
+  $('yardFocus').click()
+  if(yardFocus||camera.position.y<600)throw Error('Full site framing')
+  const countMesh=key=>{
+   if(!lib[key])throw Error('Missing '+key)
+   let count=0
+   scene.traverse(o=>{if(o.geometry===lib[key])count++})
+   return count
+  }
+  if(countMesh('Gantry')!==2 || countMesh('RoadCarrier')!==3 ||
+     countMesh('ForkTruck0')!==1 || countMesh('ForkTruck1')!==1)throw Error('Yard fleet count')
+  for(const key of ['red-crane','yellow-crane','forklift-1','forklift-2']){
+    go(3,key,true)
+    if(lens!==key || !camera.position.toArray().every(Number.isFinite))throw Error('Camera '+key)
+    change('walk')
+    if(!streetView||blocked(worker.position.x,worker.position.z))throw Error('Walk spawn '+key)
+  }
+  go(3,'yard',true)
+  if(railCenters.join()!=='230,286,298,354'||gantries.some(({body},k)=>body.position.x!==258+68*k))throw Error('Gantry tracks')
+  if(mobileLifts.some(({crane})=>crane.pivot.position.x>=175))throw Error('Mobile crane in loading yard')
+  const ranges=forklifts.map(()=>[Infinity,-Infinity])
+  for(let i=0;i<=360;i++){
+    operate(i/10)
+    for(const {crane:{boom,lift},slab} of mobileLifts){
+      if(overlaps(slab.position.x,slab.position.z,3,7.5))throw Error('Mobile lift corridor '+i)
+      if(slab.position.y>.961 && lift.position.distanceTo(slab.position.clone().add(new V(0,1.8,0)))>.001)throw Error('Mobile hook '+i)
+      const tip=boom.localToWorld(new V(0,0,33))
+      if(Math.hypot(tip.x-lift.position.x,tip.z-lift.position.z)>.001||tip.y<=lift.position.y)throw Error('Cable '+i)
+    }
+    forklifts.forEach(({root,carriage,pallet,axis},k)=>{
+      if(k===1 && (root.position.z!==306 || root.position.x<224 || pallet.position.x>232 || pallet.position.z!==306 || root.rotation.y!==Math.PI/2))throw Error('Trailer approach '+i)
+      if(overlaps(root.position.x,root.position.z,k?5:3,k?3:5)||overlaps(pallet.position.x,pallet.position.z,3,3))throw Error('Forklift clearance '+i)
+      const height=pallet.position.y-root.position.y
+      if(height>.001 && (Math.abs(height+.1815-carriage.position.y)>.001||
+            Math.abs(pallet.position[axis]-root.position[axis]-2.94)>.001))throw Error('Pallet drift '+i)
+      ranges[k][0]=Math.min(ranges[k][0],root.position[axis])
+      ranges[k][1]=Math.max(ranges[k][1],root.position[axis])
+    })
+  }
+  if(ranges.some(([a,b],k)=>b-a<(k?4.37:15)))throw Error('Forklift travel')
+  gatePrevious=0
   const targets=obstacles.filter(([a,b,c,d])=>b>=175&&a<=345&&d>397&&c<535)
   let conflicts=new Map(),phaseChecks=0
   for(let j=0;j<2;j++)for(let n=0;n<=2440;n++){
@@ -25,11 +73,15 @@ with sync_playwright() as p:
   for(let j=0;j<4;j++){
    let bodies=0,cabs=0
    scene.traverse(o=>{if(o.geometry===lib.GateFlatbed)bodies++;if(o.geometry===lib.Tractor)cabs++})
-   if(bodies!==1||cabs!==1)throw Error('Truck count '+bodies+' '+cabs)
+   // One active dispatch truck, plus the red casting-yard cab with recoloured geometry.
+   const parked=scene.getObjectByName('Precast parked flatbed')
+   if(!parked || !parked.children.some(o=>o.geometry===lib.GateFlatbed) || bodies!==2||cabs!==1)throw Error('Truck count '+bodies+' '+cabs)
    let bend=0
    for(let n=0;n<144;n+=.25){
     tripId=j;gateClock=n;operate(0)
-    let {truck,trailer,cargo,p}=gateTruck,hoist=gantries[j%2?5:2]
+    let {truck,trailer,cargo,p}=gateTruck,hoist=gantries[j%2]
+    if(hoist.body.position.x!==258+68*(j%2))throw Error('Wrong bay '+j)
+    if(gantries.some(({body})=>body.position.z<317||body.position.z>447))throw Error('Off rail')
     if(truck.getWorldPosition(new V()).distanceTo(trailer.getWorldPosition(new V()))>.001)throw Error('disconnected')
     if(Math.abs(Math.cos(p[18])-Math.cos(trailer.rotation.y))>.0001)throw Error('heading')
     if(n>=13&&n<=24)bend=Math.max(bend,Math.abs(p[18]-p[2]))
@@ -58,7 +110,7 @@ with sync_playwright() as p:
  }
  """
  inject(t,checks)
- t.goto(URL + '?still')
+ t.goto(URL + '?still',timeout=105000)
  t.wait_for_function('!!window.verify',timeout=90000)
  checks,count,collisions=t.evaluate('verify()')
  assert count==0,collisions

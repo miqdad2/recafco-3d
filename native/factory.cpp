@@ -146,18 +146,44 @@ extern "C" float* wind(double t,double kph,double from){
  breeze[7]=cos(t*4.18);
  return breeze;
 }
-static float data[128];
+static float data[275];
 extern "C" float* update(double seconds,double plantOffset=0){
- for(int i=0;i<6;++i){
-  constexpr int offsets[]={9,27,14,23,5,31};double t=wrap(seconds+offsets[i],44.);
-  double u=slide(t,3,19)-slide(t,25,41);
-  double v=slide(t,0,6)-slide(t,16,22)+slide(t,22,28)-slide(t,38,44);
-  double direction=i%2?-1:1;
-  float* a=data+4*i;
-  a[0]=(i%3==0?329:i%3==1?380:431)+direction*(u-.5)*25;
-  a[1]=direction*(u-.5)*29;
-  a[2]=9.3+4.6*v;
-  a[3]=.062*sin(t*pi/2)*sin(t*pi/11);
+ // One travelling gantry on each independent pair of rails. The booked
+ // bridge blends into the loading cycle in gateMotion, the other stays free.
+ for(int k=0;k<2;k++){
+   float* bridge=data+k*4;
+   double phase=seconds*(k?.047:.054)+(k?3.141592653589793:0);
+   // At rest both spans sit on the cross aisle in the drone view.
+   bridge[0]=(k?360:357)+29*sin(phase);
+   bridge[1]=14*sin(phase*1.96+(k?1.9:-.8));
+   bridge[2]=11.5+1.65*cos(phase*2.4);
+   bridge[3]=.042*sin(phase*8);
+ }
+ // The red and yellow mobile cranes transfer slabs on separate pads west of the yard.
+ // Each record holds slab XYZ (X, Z, height), jaw closure and hook height.
+ for(int k=0;k<2;k++){
+   float* hoist=data+(k?21:8);
+   double clock=wrap(seconds+(k?25:6),36);
+   double leg=clock>18?36-clock:clock;
+   double move=slide(leg,6,12);
+   double raised=slide(leg,3,6)-slide(leg,12,15);
+   hoist[0]=k?106+8*move:147-6*move;
+   hoist[1]=k?423-4*move:331-5*move;
+   hoist[2]=.96+6.35*raised;
+   hoist[3]=slide(leg,2,3)-slide(leg,15,16);
+   hoist[4]=hoist[2]+1.8+3.7*(1-slide(leg,0,2)+slide(leg,16,18));
+ }
+ // Each forklift shuttles a pallet, lowers it, backs away, then picks it up again.
+ for(int k=0;k<2;++k){
+   double f=wrap(seconds+7+k*12,34);
+   double a=f>17?34-f:f;
+   // Orange works north–south in storage. Yellow works east–west by the red cab.
+   double along=(k?226.4:377.)+(k?2.15:13.)*slide(a,3,12);
+   float* q=data+13+4*k;
+   q[0]=along-2.23*(1-slide(a,0,1.8)+slide(a,14.5,16.5));
+   q[1]=.118+.453*(slide(a,1.8,3)-slide(a,12,14.5));
+   q[2]=along+2.94;
+   q[3]=q[1]>.1815?q[1]-.1815:0;
  }
  data[48]=171+12*cos(seconds*.14);
  // Fabrication lines, independent periods. Full table length 9.6 units.
@@ -218,6 +244,22 @@ extern "C" float* update(double seconds,double plantOffset=0){
   line[11]=slide(u,3.2,5.65)-slide(u,5.65,9.1); // weigh hopper
   line[12]=slide(u,1.5,5.3)-slide(u,5.3,8.3); // powder
  }
+ // Two outer outlets and a shared central feed. Its non-overlapping
+ // valve requests follow the half-cycle offset between lines A and B.
+ data[268]=data[84];
+ data[269]=data[84]+data[97];
+ data[270]=data[97];
+ // Kerb loading demonstration. Keep the load vertical and clear the
+ // adjacent stacks before slewing. Reverse the same path to reset the load.
+ {
+  double t=wrap(seconds+8.,36.);
+  if(t>18.)t=36.-t;
+  const double swing=slide(t,5.,12.);
+  data[271]=209.+1.41*swing;
+  data[272]=181.5+9.14*swing;
+  data[273]=.23+6.27*slide(t,1.,5.)-4.7635*slide(t,12.,16.);
+  data[274]=1.570796327+.2403*swing;
+ }
  // Workshop demonstrations. Independent equipment cycles.
  double h=wrap(seconds+3.3,22.);
  data[108]=slide(h,.5,5)-slide(h,9,11)+slide(h,12,15)-slide(h,19,21.5);
@@ -232,6 +274,68 @@ extern "C" float* update(double seconds,double plantOffset=0){
  data[115]=slide(weld,5.5,6)-slide(weld,7.5,8);
  data[116]=wrap(seconds*3.8+.79*sin(seconds*1.48),pi*2);
  data[117]=sin(seconds*1.48);
+ // Precast. Independent bridges share one runway in the extended western bay.
+ // Raise clear of the mould before translating, then settle at the next bed.
+ for(int i=0;i<5;++i){
+  // Bridge 3 runs from the hall to the apron. Give the longer run more time.
+  double t=wrap((i==0 ? seconds*.36 : seconds)+i*9+4,44);
+  auto b=data+118+4*i;
+  double lift=slide(t,1,6)-slide(t,15,20)+slide(t,23,28)-slide(t,37,42);
+  double move=slide(t,6,15)-slide(t,28,37);
+  b[0]=move;
+  b[1]=.28+4.92*lift;
+  b[2]=slide(t,7,14)-slide(t,29,36);
+  b[3]=sin(seconds*17+i)*lift*.014;
+ }
+ // West hall runway. #1 transfers a beam between dunnage pads.
+ // #2 returns its empty hook to the next mould after raising it clear.
+ for(int i=0;i<2;i++){
+   double t=wrap(seconds+(i?10.:5.),48);
+   double a=t>24?48-t:t;
+   double run=slide(a,6,17);
+   double up=slide(a,1,6)-slide(a,17,22);
+   auto b=data+174+i*3;
+   b[0]=(i?182.:151.)+13*run;
+   b[1]=i?254.-5.4*run:248.4+5.4*run;
+   b[2]=i?3.64+3.31*up:.30+4.82*up;
+ }
+ for(int i=0;i<4;i++){
+  double t=wrap(seconds+i*3.3,16);
+  data[138+i]=slide(t,0,9)-slide(t,10,16);
+ }
+ for(int i=0;i<8;i++){
+  double t=wrap(seconds+i*3.1,32);
+  float *a=data+142+4*i;
+  a[0]=travel(1,t,14,1)-travel(1,t-16,14,1);
+  a[1]=pi*(slide(t,14,16)+slide(t,30,32));
+  a[2]=sin(a[0]*pi*22)*(slide(t,0,1)-slide(t,13,14)+slide(t,16,17)-slide(t,29,30));
+  a[3]=.5+.5*sin(seconds*2.6+i*1.7);
+ }
+ // Ten workstations. Lift and move to the neighbouring tie, close the
+ // jaws, wind the wire, let go and lift again. Ratchets have two strokes.
+ for(int i=0;i<10;i++){
+   double period=4.85+.17*(i%4);
+   double a=wrap((seconds+i*1.477+1.72)/period,2.);
+   bool second=a>=1.;
+   double u=second?a-1.:a;
+   auto c=data+180+4*i;
+   c[0]=second?1-slide(u,.015,.177):slide(u,.015,.177);
+   c[1]=slide(u,.15,.29)-slide(u,.79,.94);
+   c[2]=slide(u,.29,.355)-slide(u,.712,.79);
+   c[3]=(i==4 || i==5 || i==7 || i==9)
+     ? slide(u,.32,.466)-slide(u,.47,.54)+slide(u,.55,.69)-slide(u,.71,.79)
+     : slide(u,.352,.695)-slide(u,.8,.985);
+ }
+ // Stagger tool travel, pressure, inspection and the return stroke.
+ // Sweep across the part under load, release and check before repeating.
+ for(int i=0;i<12;i++){
+   double t=wrap((seconds+1.8+2.581*i)/(5.7+.33*(i%5)),1.);
+   auto c=data+220+i*4;
+   c[0]=slide(t,.12,.43)-slide(t,.54,.82);
+   c[1]=slide(t,.025,.12)-slide(t,.82,.94);
+   c[2]=slide(t,.4,.48)-slide(t,.52,.59);
+   c[3]=sin(2*pi*t*3);
+ }
  return data;
 }
 #ifndef __wasm__
@@ -282,7 +386,27 @@ int main(){
    if(speed==0&&(w[0]||w[1]||w[2]||w[3]))return 35;
   }
   auto p=update(k/30.);
-  for(int i=0;i<118;i++)if(!std::isfinite(p[i]))return 1;
+  for(int i=0;i<268;i++)if(!std::isfinite(p[i]))return 1;
+  for(int j=220;j<268;j+=4){
+    if(p[j]<0||p[j]>1||p[j+1]<0||p[j+1]>1||std::abs(p[j+3])>1.001)return 54;
+    if(p[j]>0 && p[j]<1 && p[j+1]<.999)return 55;
+  }
+  for(int j=118;j<138;j+=4)if((p[j]>0 && p[j]<1 && p[j+1]<5.19)||p[j+1]<.27||p[j+1]>5.21)return 48;
+  if(p[177]-p[174]<17.99 || (215+46*p[118])-p[177]<19.99 || (285+5*p[122])-(215+46*p[118])<23.99)return 49;
+  if(p[174]>151 && p[174]<164 && p[176]<5.11)return 50;
+  for(int j=180;j<220;j+=4){
+    for(int a=0;a<4;a++)if(p[j+a]<0 || p[j+a]>1)return 52;
+    if(p[j+2]>0 && p[j+1]<.999)return 53;
+  }
+  for(int n:{13,17}){
+   if(p[n+3]>0 && std::abs(p[n+2]-p[n]-2.94)>.0001)return 36;
+   if(p[n+3]>0 && std::abs(p[n+1]-p[n+3]-.1815)>.0001)return 37;
+  }
+  for(int h:{8,21})if(p[h+2]>.961 && (p[h+3]<.999 || std::abs(p[h+4]-p[h+2]-1.8)>.001))return 38;
+  const float dx=p[271]-197, dz=p[272]-190;
+  if(dx*dx+dz*dz>220 || p[273]<.229f || p[273]>6.501f)return 55;
+  if(p[272]>181.51 && p[272]<190.63 && p[273]<6.49)return 56;
+  if(p[269]>1 || p[269]!=p[268]+p[270])return 54;
   for(int n:{82,95}){
    for(int j=1;j<=12;j++)if(j!=9&&j!=10&&(p[n+j]<0||p[n+j]>1))return 7;
    if(p[n+6]>0&&p[n+8]>0)return 8;
@@ -293,8 +417,8 @@ int main(){
   if(p[114]&&p[115])return 12;
   if(p[64]<0||p[64]>8||std::abs(p[67])>1.541||p[68]<0||p[68]>1)return 5;
   for(int j:{72,76})if(p[j+1]>0&&p[j+1]<1&&p[j]<.999)return 6;
-  for(int i=0;i<6;i++){
-   if(i%3!=0&&p[i*4]-p[i*4-4]<25)return 2;
+  for(int i=0;i<2;i++){
+   if(p[i*4]<317||p[i*4]>447||std::abs(p[i*4+1])>24)return 2;
    if(p[i*4+2]<9.2||p[i*4+2]>14)return 3;
   }
  }

@@ -63,7 +63,7 @@ for s in [-1,1]:
  quad((-1.26,y,7*s),(1.26,y,7*s),(1.26,y,-7*s),(-1.26,y,-7*s),'dfded9')
 finish('Hollowcore',(142,.6,165))
 # Batching silo with lap seams, discharge cone, valves, bracing, ladder cages and guardrails
-tube(0,21,0,6,21,cream,48)
+tube(0,21,0,6,21,'f8f8f5',64)
 tube(0,8.55,0,1.16,3.9,'bdbcb4',32,6)
 for k in range(7):
  y=10.5+k*3.5
@@ -90,7 +90,43 @@ for a in [1,3,5]:box(.59*cos(a*pi/6),17.75,3.16+.65*sin(a*pi/6),.04,27.5,.04,ste
 tube(0,32.46,0,1.35,1.86,silver);tube(0,33.44,0,1.52,.13,steel)
 tube(0,6.45,0,1.2,.46,orange)
 tube(2.86,16.2,1.48,.22,31,steel,10);beam((2.86,31.7,1.48),(0,32,.2),.22,steel,10)
-finish('Silo',(122,0,295))
+# Shallow cap, vent filter, flanged access hatch and air lines.
+tube(0,31.67,0,6,.34,'dfddd5',48,.92)
+for y in (31.96,32.51,33.29):tube(0,y,0,1.43,.075,'828787',24)
+for k in range(16):
+ a=k*pi/8
+ box(.672*cos(a),32.89,.672*sin(a),.072,.71,.075,'d6d6ce')
+tube(0,33.64,0,.79,.33,'b6bbb8')
+tube(0,33.85,0,.96,.12,'f4f3ed')
+tube(-1.68,31.88,.48,1.07,.33,steel)
+tube(-1.68,32.09,.48,1.2,.11,'eeeae0')
+for i in range(10):
+ a=i*pi/5
+ tube(-1.68+.49*cos(a),32.16,.48+.49*sin(a),.068,.065,steel,6)
+tube(1.27,32.05,-1.38,.47,.68,silver,12)
+tube(1.27,32.43,-1.38,.76,.09,steel,12)
+for s in (-1,1):
+ for t in (-1,1):
+  for y in (1.03,5.65,10.18):
+   box(2*s,y,2*t,.43,.55,.44,'8a9190')
+   for dx in (-.135,.135):
+    for dy in (-.17,.17):
+     beam((2*s+dx,y+dy,2.21*t),(2*s+dx,y+dy,2.26*t),.072,'505458',6)
+  box(2*s,10.39,2*t,.84,.17,.82,steel)
+ for y in (3.3,7.95):
+  box(2*s,y,0,.21,.49,.46,'969995')
+  box(0,y,2*s,.46,.49,.21,'969995')
+ tube(s*.31,16.15,-3.12,.145,30.4,'b9bdbd',10)
+ beam((s*.31,31.35,-3.12),(s*.31,31.92,-2.6),.155,steel,10)
+ for i in range(7):
+  y=10.5+i*3.5
+  box(s*.31,y,-3.09,.24,.125,.31,steel)
+  tube(2.86,y,1.48,.3,.137,'a5a8a8',10)
+for k in range(8):
+ a=k*pi/4
+ beam((2.98*cos(a),10.5,2.98*sin(a)),(.59*cos(a),6.67,.59*sin(a)),.074,'999993')
+finish('Silo',(217,0,143))
+exec(compile(open('batching.py').read(),'batching.py','exec'))
 # Red truss portal, twin end carriages, ladder, cabin and maintenance platforms
 for s in [-1,1]:
  x=s*28
@@ -1247,8 +1283,11 @@ for k in [-1,1]:
   beam((s*1.913,-.343,2.06*k),(s*1.964,-.343,2.06*k),.124,'cc701e',8)
 finish('LoadBolsters',(245,2.2865,429.05))
 
+exec(compile(open('yard.py').read(),'yard.py','exec'))
 exec(compile(open('parking.py').read(),'parking.py','exec'))
 exec(compile(open('planting.py').read(),'planting.py','exec'))
+exec(compile(open('casting.py').read(),'casting.py','exec'))
+exec(compile(open('loading.py').read(),'loading.py','exec'))
 # Export evaluated Blender triangles. Float positions, packed normals and RGB.
 with gzip.open('generated/equipment.bin.gz','wb',compresslevel=6) as out:
  for name,obj in models.items():
@@ -1259,12 +1298,58 @@ with gzip.open('generated/equipment.bin.gz','wb',compresslevel=6) as out:
    n=t.normal
    packed=struct.pack('<3bB',round(n.x*127),round(n.z*127),round(-n.y*127),0)+colors[t.material_index]+bytes([255])
    for i in t.vertices:
+    if m.polygons[t.polygon_index].use_smooth:
+     n=m.vertices[i].normal
+     packed=struct.pack('<3bB',round(n.x*127),round(n.z*127),round(-n.y*127),0)+colors[t.material_index]+bytes([255])
     v=m.vertices[i].co;out.write(struct.pack('<3f',v.x,v.z,-v.y)+packed)
 # Arrange editable linked parts in the Blender file.
 reset()
 def link(name,x,y,z):
  o=models[name].copy();bpy.context.collection.objects.link(o);o.location=(x,-z,y);return o
-for x in [129,155,162]:link('Silo',x,0,295)
+for i in range(2):
+ for key in ["Thigh","Shin","Arm","Sleeve"]:
+  name="PC"+key+str(i);x,y,z=models[name].location;link(name,2*(244+i*8)-x,z,-y)
+link('RoadCarrier',126,.15,439)
+# Separate west and east runways with one bridge and clamp each.
+for name in ['Gantry','Trolley']:
+ models[name].location=(258,-357,0)
+ link(name,326,0,360)
+models['LiftingBeam'].location=(155,-170,10)
+for i,(X,Z) in enumerate([(258,357),(326,360)]):
+ for key in ['YardSpreader','YardGrip']:
+  x=X+(1.741 if key=='YardGrip' else 0)
+  if i:link(key,x,10,Z)
+  else:models[key].location=(x,-Z,10)
+ link('YardGrip',X-1.741,10,Z).rotation_euler.z=pi
+ for dx in (-.72,.72):
+  for dz in (-.42,.42):tube(X+dx,16,Z+dz,.078,12,black,8)
+ for dx in (-28,28):box(X+dx,.23,382,.72,.24,145,steel)
+ box(X,.035,382,65,.14,145,'bcb7ae')
+box(147,.075,335,17,.15,35.8,'bcb7ae')
+box(118,.075,430,34,.15,38,'bcb7ae')
+for name in ['Gold','Rose']:
+ dx,dz=(-20,-16) if name=='Gold' else (0,-11)
+ for part in ['House','Boom']:models[name+part].rotation_euler.z=math.atan2(dx,dz)
+ models[name+'Boom'].rotation_euler.x=-math.acos(math.hypot(dx,dz)/33)
+for x,z in [(156,389),(351,404)]:
+ for side in [-1,1]:
+  for axle in [-1.125,.98]:
+   if x==156 and side==-1 and axle==.98:continue
+   link('LiftTyre',x+side*.82,.602,z+axle)
+link('ForkSlide',351,.56,404)
+link('BlockPallet',351,.394,406.93)
+# Linked bank of three. The centre silo feeds both lines.
+models['Silo'].scale=(.8,.8,1)
+for x in (223,229):link('Silo',x,0,143)
+for key in ['BatchTower','BatchCover','BatchSkip','BatchRotor']:
+ obj=models[key]
+ obj.location.x+=81
+ obj.location.y+=145
+ link(key,228,obj.location.z,-obj.location.y)
+models['Auger'].location=(217,-143,5.75)
+models['AggregateBin'].location=(213.8,-165,0)
+models['AggregateBin'].scale.x=.5
+for x in [217,220.2,225.8,229,232.2]:link('AggregateBin',x,0,165)
 models['Axle'].location=(187,-303.98,.88)
 link('Axle',187,.88,306.02)
 for side in (-1,1):
@@ -1276,7 +1361,7 @@ for i in range(2):link('Hollowcore',187,2.0005+.54*i,296.3).scale.y=.49
 for j in range(9):
  for i in range(6):link('Hollowcore',121+4*j,.41+i*.5,179)
 for j in [124,130,136,142,148,154,160]:beam((j,.25,198),(j,15,198),.55,red)
-box(142,0,220,52,.25,138,'bcb7ae');box(258,0,329,74,.25,52,'bcb7ae')
+box(142,0,220,52,.25,138,'bcb7ae')
 finish('Display pads')
 bpy.context.scene.render.engine='BLENDER_EEVEE_NEXT'
 for a in bpy.context.screen.areas:

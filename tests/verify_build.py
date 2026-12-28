@@ -11,7 +11,7 @@ Thread(target=s.serve_forever,daemon=True).start()
 url='http://127.0.0.1:%s/?still&lang=ar'%s.server_port
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=which('chromium'),args=['--no-sandbox','--enable-unsafe-swiftshader'])
- t=b.new_page(viewport={'width':960,'height':660})
+ t=b.new_page(viewport={'width':960,'height':660},timezone_id='America/New_York')
  failures=[]; got=[]
  t.on('pageerror',lambda e:failures.append(e.stack[:300]))
  t.on('response',lambda r:got.append(r.url) if r.ok else failures.append([r.url,r.status]))
@@ -23,6 +23,10 @@ with sync_playwright() as p:
  t.goto(url)
  t.wait_for_function("document.querySelector('#startup').hidden",timeout=60000)
  assert not any('trees-' in x or 'ref0' in x or 'map-' in x for x in got)
+ t.wait_for_function("document.querySelector('#clock.synced') && document.querySelector('#skyText').textContent.includes('34°')")
+ assert t.locator('#live').get_attribute('aria-pressed')=='true'
+ assert t.locator('#weather .selected').count()==0
+ assert t.evaluate("Math.abs(+document.querySelector('#time').value - (Math.floor(Date.now()/60000)+180)%1440)<=1")
  print('Startup OK',failures)
  def route(key):t.evaluate('k=>location.hash=k',key);t.wait_for_timeout(220)
  def click(sel):t.locator(sel).first.evaluate('b=>b.click()')

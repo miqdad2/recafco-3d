@@ -30,5 +30,5 @@ with sync_playwright() as p:
     tab.goto(URL + '?still#'+('hq-parking' if hq else 'parking'))
     tab.wait_for_selector('#plantViews',timeout=70000)
     tab.wait_for_timeout(1000)
-    data=tab.evaluate('bakeProbe',[598,1.81,312.42] if hq else [241,1.91,483.25])
+    data=tab.evaluate('bakeProbe',[191,1.81,445.42] if hq else [241,1.91,483.25])
     Path('assets','hq-atlas.jpg' if hq else 'parking-atlas.jpg').write_bytes(b64decode(data.split(',')[1]))

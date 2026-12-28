@@ -578,7 +578,25 @@ dialog .language{float:right;margin:9px 0 8px 7px;padding:0 10px}
 dialog .language[lang=ar]{font-size:14px}
 dialog .language svg{display:none}
 dialog>.brandRow{margin-inline-end:8px}
-#plan #mapOptions{margin:10px 0 14px;clear:both}
+#plan #mapOptions{margin:10px 0 14px;clear:both;width:auto;flex-wrap:wrap;justify-content:flex-start}
+#mapOptions #mapAerial{border-color:#fff7;color:white}
+#hud:has(#aerialControls:not([hidden])) #left{display:none}
+@media(max-width:800px){#hud:has(#aerialControls:not([hidden])) > .help{top:66px;bottom:auto;width:40px;height:40px;padding:0;gap:0;font-size:0}#hud:has(#aerialControls:not([hidden])) > .help svg{width:18px;height:18px}}
+#hud:has(#aerialControls:not([hidden])) #pins button{height:26px;font-size:11px;margin-top:-19px;padding:0 8px}
+#hud:has(#aerialControls:not([hidden])) #pins button:before{height:18px}
+#hud:has(#aerialControls:not([hidden])) #pins button:after{top:calc(100% + 16px)}
+#hud:has(#aerialControls:not([hidden])) #pins button.below{margin-top:19px;transform:translate(-50%,0)}
+#hud:has(#aerialControls:not([hidden])) #pins button.below:before{top:-18px}
+#hud:has(#aerialControls:not([hidden])) #pins button.below:after{top:-22px}
+@media(max-width:800px){#hud:has(#aerialControls:not([hidden])) #pins button{font-size:10px;padding:0 5px}}
+#mapOptions #mapAerial:hover{background:var(--brand-deep)}
+#fenceTrace{position:absolute;inset:0;pointer-events:none}
+#fenceTrace svg{width:100%;height:100%;stroke:#fa2b26;stroke-width:clamp(2px,.21vw,3.6px);stroke-linecap:butt;filter:drop-shadow(0 1px 1px #30171199)}
+#aerialControls{max-width:97vw;flex-wrap:wrap;justify-content:center; width:max-content;position:absolute;bottom:calc(var(--pad) + 72px);left:50%;transform:translateX(-50%);display:flex;gap:6px;pointer-events:auto;white-space:nowrap}
+#aerialControls button{height:38px;padding:0 16px;font-size:13px}
+#hud:has(#panel:not([hidden])) #aerialControls{display:none}
+#archiveNote{display:block;line-height:1.5;margin:10px 0}
+@media(max-width:1140px){#aerialControls{bottom:78px;gap:3px;width:96vw;justify-content:center;flex-wrap:wrap}#aerialControls button{font-size:11px;padding:0 7px;height:32px}#plan #mapOptions button{padding:0 10px;height:34px;font-size:12px}}
 #plan #planLayout{clear:both}
 #hud #tools #yardView span{display:inline}
 #score,#tripSpeed,#time,#tripTime,#progress,#radar,#mapSurface{direction:ltr}
@@ -658,6 +676,20 @@ html[lang=ar] #tools button{direction:rtl}
 #startup .track{direction:ltr}
 @media(prefers-reduced-motion:reduce){#startup .track::before{animation:none;width:100%}}
 @media(max-height:480px){.starting #title{top:9%}#startup{top:56%}}
+#hud.teamMode :is(#process,#dock,#tip,#yardView,#stick,.help),#hud:has(.panel:not([hidden])) #teamNav{display:none!important}
+#hud #teamNav{position:absolute;bottom:var(--pad);left:50%;transform:translateX(-50%);background:rgba(26,27,30,.94);color:white;border-radius:22px;display:flex;align-items:center;gap:14px;padding:11px 14px;max-width:95vw;width:max-content;box-shadow:0 5px 22px #0004}
+#teamNav div{display:grid;gap:3px;min-width:222px;text-align:center;font-size:14px}
+#teamNav small{color:#ffb8ac;font-size:11px;font-weight:700;direction:ltr}
+#teamNav button{height:40px;flex-shrink:0;backdrop-filter:none}
+#teamNav .circle{width:40px;display:inline-flex;align-items:center;justify-content:center}
+#panel #seeTeam{width:100%;height:33px;margin-top:6px;font-size:12px}
+html[dir=rtl] #teamNav .circle svg{transform:scaleX(-1)}
+@media(max-width:570px){#hud #teamNav{gap:6px;padding:8px}#teamNav div{min-width:0;font-size:12px}#teamExit{padding:0 9px}#teamExit svg{display:none}}
+@media(min-width:901px) and (max-width:1250px){
+ #begin .secondary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:min(94vw,870px);margin-inline:auto}
+ #begin .secondary button{height:35px}
+}
+@media(max-width:900px){#begin .secondary button[data-shop]{white-space:normal;line-height:1.12}}
 </style>
 </head>
 <body>
@@ -667,13 +699,20 @@ html[lang=ar] #tools button{direction:rtl}
  <div class="topright row"><button data-icon="expand" class="circle expand" title="Full screen"></button></div>
  <div id="begin">
   <button class="primary" id="play" data-icon="play" data-mode="walk">Start walking</button>
-  <div class="row center secondary"><button data-shop="7">Operations</button><button data-shop="5">Headquarters</button><button data-shop="6">Administration</button><button data-shop="4">Maintenance</button><button data-shop="3">Batching plant</button><button data-shop="2">Hollowcore</button><button data-shop="0">Precast</button><button data-shop="1" title="Glass fibre reinforced concrete">GRC</button><button data-mode="fly" data-icon="fly">From above</button><button data-mode="tour" data-icon="tour">Guided tour</button></div>
+  <div class="row center secondary"><button data-shop="7">Operations</button><button data-shop="5">Headquarters</button><button data-shop="6">Administration</button><button data-shop="4">Maintenance</button><button data-shop="3">Batching plant</button><button data-shop="2">Hollowcore factory</button><button data-shop="0">Precast factory</button><button data-shop="1" title="Glass fibre reinforced concrete">GRC factory</button><button data-mode="fly" data-icon="fly">From above</button><button data-mode="tour" data-icon="tour">Guided tour</button></div>
   <div id="custom" class="row center" aria-label="Choose your helmet and vest colors" role="group"><div class="row" id="helmet"><b>Helmet</b></div><div class="row" id="vest"><b>Vest</b></div></div>
  </div>
  <button class="corner left help" data-icon="keys">How to use</button>
  <button class="corner right map" data-icon="map">Site map</button>
 </div>
 <div id="hud" hidden>
+<div id="teamNav" hidden>
+<button class="circle" id="teamPrev" data-icon="prev" title="Previous worker" aria-label="Previous worker"></button>
+<div aria-live="polite"><small id="teamNo"></small><strong id="teamTitle"></strong></div>
+<button class="circle primary" id="teamNext" data-icon="next" title="Next worker" aria-label="Next worker"></button>
+<button id="teamExit" data-icon="walk">Walk</button>
+</div>
+ <div id="fenceTrace" hidden aria-hidden="true"><svg><path/></svg></div>
  <div id="pins"></div>
  <div id="plantViews" class="row" hidden><button data-plant="parking">Gate parking</button><button data-plant="hq-parking">Office parking</button><button data-plant="shades">Car shades</button><button id="prevCar" aria-label="Previous car" data-icon="prev" hidden></button><button data-plant="cars">Cars</button><button id="nextCar" aria-label="Next car" data-icon="next" hidden></button><button data-plant="palms">Date palms</button><button data-plant="trees">Trees</button></div>
  <div id="left"><button id="mini" class="map" aria-label="Open site map" title="Open site map"><canvas id="radar" width="360" height="360"></canvas></button><div id="district">Mina Abdullah</div></div>
@@ -683,23 +722,24 @@ html[lang=ar] #tools button{direction:rtl}
  <h3>Explore RECAFCO</h3>
  <label class="row" id="searchbox" data-icon="search"><input id="search" type="search" placeholder="Find a place" aria-label="Find a place"></label>
  <div id="locations"></div><div class="row" id="quickViews"><button id="menuTrip" data-icon="play">Follow a truck</button><button id="lotButton">Gate parking</button><button id="greenery">Trees &amp; palms</button></div>
- <hr><div class="row" id="timeRow"><strong>Time</strong>
+ <button id="seeTeam" data-icon="camera">See the workers</button><hr><div class="row" id="timeRow"><strong>Time</strong>
   <button id="local" aria-pressed="false" title="Use Kuwait time and choose the weather yourself">Kuwait time</button>
   <button id="live" aria-label="Live time and weather" aria-pressed="false" aria-controls="conditions" title="Use the current time and weather in Mina Abdullah"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.6" stroke="none" fill="currentColor"/><path d="M7.6 7.6a6.2 6.2 0 0 0 0 8.8M16.4 7.6a6.2 6.2 0 0 1 0 8.8M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15"/></svg>Live</button>
  </div>
- <input type="range" id="time" min="0" max="1439" step="1" value="930" aria-label="Time of day">
+ <input type="range" id="time" min="0" max="1439" step="1" aria-label="Time of day">
  <div id="conditions" hidden>
   <div id="weatherHeader"><span>Mina Abdullah</span><time id="kuwaitClock"></time></div>
   <div id="weatherSummary" role="status"><span class="row" id="weatherValue"><svg id="weatherIcon" viewBox="0 0 24 24" aria-hidden="true"><path id="weatherPath"/></svg><span id="weatherReading"></span></span><span id="weatherWind"></span></div>
   <div id="weatherMeta"><span id="observed"></span><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a><button id="retryWeather" hidden>Try again</button></div>
  </div>
  <h4 id="presetsTitle">Choose the weather</h4>
- <div id="weather" class="row"><button class="selected">Clear</button><button>Cloudy</button><button>Dusty</button></div>
+ <div id="weather" class="row"><button>Clear</button><button>Cloudy</button><button>Dusty</button></div>
  <hr><div class="row" id="actions"><button id="names" data-icon="pin" class="selected"><span>Hide names</span></button><button id="photo" data-icon="camera">Save photo</button></div>
  <div class="row" style="margin-top:10px"><button id="home" data-icon="home" style="flex:1">Back to start</button></div>
  </section>
  <div id="tools"><button id="yardView" hidden data-icon="fly">Outside</button> <button id="motion" title="Pause machines" data-icon="pause"><span>Pause machines</span></button></div>
- <div id="inspection" hidden><button id="yardTrip" class="primary" hidden>Follow a truck</button><button id="compare" data-icon="camera">View photo</button><button data-shop="4" data-icon="walk">Enter workshop</button><button data-shop="3" data-icon="walk">Enter plant</button><button data-shop="2">Enter Hollowcore</button></div>
+ <div id="aerialControls" hidden><button id="factoryFocus">Factories</button><button id="castingView" hidden>Casting yard</button><button id="gateReplay" hidden>Replay</button><button id="opsView" hidden>Operations view</button><button id="grcView" hidden>GRC factory view</button><button id="sideGate" hidden>Sliding gate</button><button id="eastFocus">GRC factory and offices</button><button id="frontFocus">HQ and gate</button><button id="plantFocus">Workshop and batching</button><button id="boundaryFocus">Fence</button><button id="tiltFactory" hidden>Side view</button><button id="yardFocus">Storage yard</button><button id="flipSite" aria-pressed="false">Rotate 180°</button><button id="aerialNames">Hide names</button></div>
+ <div id="inspection" hidden><button id="yardTrip" class="primary" hidden>Follow a truck</button><button id="compare" data-icon="camera">View photo</button><button data-shop="4" data-icon="walk">Enter workshop</button><button data-shop="3" data-icon="walk">Enter plant</button><button data-shop="2">Enter Hollowcore factory</button></div>
  <section id="process" hidden>
  <header><span id="stepLabel"></span><div class="row"><button id="workLink" hidden>Site map</button><button id="refPhoto" data-icon="camera">View photo</button><button id="otherShop"></button></div></header>
  <strong id="stepName"></strong><p id="explain"></p>
@@ -743,20 +783,21 @@ html[lang=ar] #tools button{direction:rtl}
 <dialog id="passport" aria-labelledby="visitedTitle"><button class="close">Close ×</button><h3 id="visitedTitle">Places visited</h3><p id="discovered"></p><progress id="progress" aria-labelledby="visitedTitle" max="10"></progress><div id="stops"></div></dialog>
 <dialog id="plan" aria-labelledby="planTitle">
  <button class="close">Close ×</button><h3 id="planTitle">Site map</h3>
- <div id="mapOptions"><button id="mapExplore">Choose a place</button><button id="mapOriginal">2025 map</button></div>
+ <div id="mapOptions"><button id="mapExplore">Choose a place</button><button id="mapAerial">View from above</button><button id="mapOriginal">2025 archive</button></div>
  <div id="planLayout">
-  <div id="mapSurface"><canvas id="siteCanvas" width="1380" height="1110" aria-label="Diagram of the RECAFCO site"></canvas></div>
+  <div id="mapSurface"><canvas id="siteCanvas" width="1440" height="1110" aria-label="Diagram of the RECAFCO site"></canvas></div>
   <div id="directory" aria-label="Places"></div>
  </div>
+ <small id="archiveNote" hidden>This older map switches the labels for Headquarters and Administration. The 3D view uses the updated factory map.</small>
  <img id="mapPhoto" alt="RECAFCO company profile, 2025 aerial site map" hidden>
- <small>Mina Abdullah, Kuwait · Based on the 2025 RECAFCO site map. Building positions, roads and equipment are approximate.</small>
+ <small id="mapNote">Mina Abdullah, Kuwait · Positions are estimated from the factory map and aerial photo.</small>
 </dialog>
 <dialog id="manual" aria-labelledby="helpTitle"><button class="close">Close ×</button><h3 id="helpTitle">How to use</h3>
 <p><b>Walk</b> from the main gate. Drag to look around. Move with the arrow keys, W A S D or the round control on your screen. Hold Shift to run.</p>
 <p><b>From above</b> shows the whole site. Drag to turn the view. Scroll or pinch to zoom. Drag with the right mouse button to move across the site.</p>
 <p><b>Guided tour</b> takes you around the site automatically. Use the arrows to change stops. Press Space to pause or continue.</p>
 <p><b>Find a place.</b> Pick a name on the map or in the menu. Inside a building, use the arrows to explore. Press 0 for the entrance or 1 to 4 for a stop.</p>
-<p><b>Time and weather.</b> Choose Live for the current time and local weather estimate. Choose Kuwait time to set only the clock. Moving the slider or choosing the weather turns off Live.</p>
+<p><b>Time and weather.</b> Live starts automatically with Kuwait time and local weather. Choose Kuwait time to set only the clock. Moving the slider or choosing the weather turns off Live.</p>
 <p><b>Keyboard shortcuts</b><br>M opens the map. P shows places visited. Esc opens or closes the menu or closes a window.</p>
 <small>The factory layout and work steps are examples.</small>
 </dialog>

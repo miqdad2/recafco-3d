@@ -17,6 +17,11 @@ with sync_playwright() as p:
       const check=(v)=>{if(/[a-z]{2}/i.test(v)&&siteLanguage.translate(v)===v)missing.add(v)}
       const assert=(ok,label)=>{if(!ok)throw new Error(label)}
       assert(!siteLanguage.ar,'English default')
+      for(const [shop,place,name] of [[2,1,'Hollowcore factory'],[0,2,'Precast factory'],[1,4,'GRC factory']]){
+        assert(shops[shop].name===name && places[place][0]===name,'Factory name '+name)
+        assert(pinsList[place-1][0].textContent.trim()===name,'Pin '+name)
+        assert(document.querySelector('#begin [data-shop="'+shop+'"]').textContent.trim()===name,'Menu '+name)
+      }
       button.click()
       assert(siteLanguage.ar&&document.documentElement.dir==='rtl','Arabic layout')
       assert(localStorage.getItem('recafco-v24-language')==='ar' && localStorage.getItem('recafco-language')===null,'Saved preference')
@@ -43,7 +48,7 @@ with sync_playwright() as p:
       button.click()
       assert($('stepName').textContent==='تشكيل البلاطة','Arabic restored')
       assert(visited.size===count&&station===step&&pose.every((v,i)=>v===camera.position.toArray()[i]),'Progress or camera changed')
-      for(const [query,name] of [['هولوكور','هولوكور'],['الاداره','الإدارة'],['gate','البوابة الرئيسية'],['cars','السيارات']]){
+      for(const [query,name] of [['هولوكور','مصنع هولوكور'],['الاداره','الإدارة'],['gate','البوابة الرئيسية'],['cars','السيارات']]){
         $('search').value=query;$('search').dispatchEvent(new Event('input'))
         assert(searchable.some(b=>!b.hidden&&b.textContent===name),'Search '+query)
       }

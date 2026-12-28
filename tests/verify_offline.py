@@ -12,6 +12,10 @@ with sync_playwright() as p:
  t.wait_for_selector('#panel',timeout=65000)
  assert t.locator('html').get_attribute('dir')=='rtl'
  assert t.locator('#panel h3').inner_text()=='استكشف ريكافكو'
+ assert t.locator('#live').get_attribute('aria-pressed')=='true'
+ assert t.locator('#skyText').inner_text()=='بيانات الطقس غير متاحة'
+ assert t.locator('#retryWeather').is_visible()
+ assert t.locator('#weather .selected').count()==0
  t.locator('#search').fill('هولوكور')
  t.locator('#search').press('Enter')
  assert t.locator('#stepName').inner_text()=='تشكيل البلاطة'
@@ -21,5 +25,7 @@ with sync_playwright() as p:
  assert t.locator('html').get_attribute('dir')=='ltr'
  t.locator('#menu').click()
  assert t.locator('#panel h3').inner_text()=='Explore RECAFCO'
+ assert t.locator('#skyText').inner_text()=='Weather unavailable'
+ assert t.locator('#observed').inner_text()==''
  print('Offline OK',errors)
  assert not errors

@@ -55,6 +55,12 @@ function packageSite(offline: boolean): Plugin {
           delete bundle[key]
         }
       }
+      // A favicon may have been emitted before Vite processes the same SVG
+      // for the 3D textures. Resolve the module URL in the finished HTML too.
+      html = html.replace(/new URL\("logo-[\w-]+\.svg",import\.meta\.url\)\.href/g, () =>
+        JSON.stringify('data:image/svg+xml;base64,' + readFileSync('assets/logo.svg').toString('base64')),
+      )
+      if (/new URL\("[^"]+\.svg",import\.meta\.url\)/.test(html)) throw new Error('External SVG in offline build')
       page.source = html + '\n<!--' + licenses + '-->'
     },
   }
