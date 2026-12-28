@@ -31,6 +31,7 @@ import { siteLanguage } from './language'
 import { inflate, assetURL, loadController, loadMeshes, type GeometryLibrary } from './runtime'
 import { clockText, kuwaitSun, minutesAt, describe, weatherURL, validWeather, type Conditions } from './weather'
 import { $, all } from './ui'
+import { checkpoint, revealTour } from './opening'
 
 export async function startScene(): Promise<void> {
   const mark = document.querySelector<HTMLImageElement>('#title img')!
@@ -48,6 +49,10 @@ export async function startScene(): Promise<void> {
     mark.decode(),
     document.fonts.load('700 16px ArabicUI', 'المصنع'),
   ])
+  // Observe early failures during the paint yields. The original await below
+  // still propagates them to the retry screen.
+  void startupFiles.catch(() => {})
+  await checkpoint('Starting the 3D engine…')
   const V = T.Vector3,
     scene = new T.Scene(),
     camera = new T.PerspectiveCamera(52, 1, 0.12, 5400),
@@ -516,6 +521,7 @@ export async function startScene(): Promise<void> {
   officeWing(182, 390.25, 22, 32.5, 7.7, false)
   for (const [l, t, w, d, h] of eastWings) officeWing(l + w / 2, t + d / 2, w, d, h, false)
   for (const [x, z] of serviceTrees) tree(x, z)
+  await checkpoint('Building the factories…')
   buildFactories(scene, box, mats, block)
   buildEast(box, cyl, block)
   operationsPaving(box, cyl)
@@ -647,10 +653,9 @@ export async function startScene(): Promise<void> {
   }
   for (let i = 0; i < 13; i++) tree(68, 127 + 6 * i)
   // Use the same original bilingual mark for all UI and sign faces.
+  await checkpoint('Loading equipment…')
   const [coreGeometry, motion] = await startupFiles
-  window.startupStatus = 'Preparing the 3D view…'
-  document.getElementById('msg').textContent = siteLanguage.text(window.startupStatus)
-  await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)))
+  await checkpoint('Preparing machinery…')
   const brand = getComputedStyle(document.documentElement)
   const brandRed = brand.getPropertyValue('--brand-red').trim(),
     charcoal = brand.getPropertyValue('--charcoal').trim()
@@ -1700,6 +1705,7 @@ export async function startScene(): Promise<void> {
   fixed(0, 10.31, 0, 2.3, 0.94, 0.96, 0xf9b229)
 
   const ropeMaterial = new T.MeshStandardMaterial({ color: 0x222323 })
+  await checkpoint('Setting up the cranes…')
   const staff = teams(part3)
   const yardMachines = group()
   // The same spreader and slab datum are used by both types of crane.
@@ -1859,6 +1865,7 @@ export async function startScene(): Promise<void> {
     levels?: number
     stations: string[][]
   }
+  await checkpoint('Preparing production lines…')
   const shops: Shop[] = [
     {
       name: factoryNames.precast,
@@ -3862,6 +3869,7 @@ export async function startScene(): Promise<void> {
     officeMaps.drawing = new T.MeshBasicMaterial({ map: tex })
   }
   // Operations visitor demo. Real site photos, model motion and a fictional order are kept distinct.
+  await checkpoint('Building the offices…')
   const opsIndex = shops.length
   const operations = {
     name: 'Operations',
@@ -4595,6 +4603,7 @@ export async function startScene(): Promise<void> {
   officeBuilding(operations, false)
   buildOperations(box, cyl, block)
   // Map-relative entrance, illustrated visitor office and two-way logistics demonstration.
+  await checkpoint('Preparing the main gate…')
   const gateIndex = shops.length,
     gateRoot = group(),
     lanes = []
@@ -5116,6 +5125,7 @@ export async function startScene(): Promise<void> {
   }
   staff.add(shopMotion, 'signal', 204.65, 0.23, 181.4, -0.72, 1)
   staff.add(shopMotion, 'read', 219.2, 0.23, 197.5, Math.PI, 0)
+  await checkpoint('Positioning workers and vehicles…')
   operate(0)
 
   // Place smaller instance groups in local cells for walk-mode frustum culling.
@@ -8417,6 +8427,7 @@ export async function startScene(): Promise<void> {
     if (cache) cache.key = ''
     draw()
   })
+  await checkpoint('Applying Kuwait time and lighting…')
   lightingReady = true
   lighting()
   change('intro')
@@ -8434,8 +8445,6 @@ export async function startScene(): Promise<void> {
     siteLanguage.set($('motion'), 'Start machines', 'title')
   }
   render()
-  document.documentElement.classList.remove('starting')
-  $('startup').hidden = true
-  $('msg').textContent = ''
+  revealTour()
   requestAnimationFrame(tick)
 }

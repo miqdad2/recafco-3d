@@ -664,18 +664,6 @@ html[lang=ar] #tools button{direction:rtl}
 @media(max-width:365px),(max-height:566px){#hud #clock,#hud #clock.synced{display:none}}
 
 
-.starting #intro{background:linear-gradient(#fff 15%,#f5f4f2 72%,#e7e6e4)}
-.starting #intro :is(#begin,.corner,.expand,.location){display:none}
-.starting #title{top:18%}
-.starting #title img{width:min(30svh,43vw,320px)}
-#startup{position:fixed;inset:63% 0 auto;z-index:5;text-align:center;color:var(--charcoal);font-weight:650;font-size:clamp(14px,2vw,18px);padding:0 1rem}
-#startup #msg{position:static;transform:none;margin:15px auto;max-width:38em}
-#startup .track{margin:auto;width:min(58vw,300px);height:5px;background:#dedbd9;border-radius:8px;overflow:hidden}
-#startup .track::before{content:"";display:block;width:45%;height:100%;border-radius:8px;background:var(--brand-red);animation:prepare 1.25s ease-in-out infinite alternate}
-@keyframes prepare{from{transform:translateX(-100%)}to{transform:translateX(225%)}}
-#startup .track{direction:ltr}
-@media(prefers-reduced-motion:reduce){#startup .track::before{animation:none;width:100%}}
-@media(max-height:480px){.starting #title{top:9%}#startup{top:56%}}
 #hud.teamMode :is(#process,#dock,#tip,#yardView,#stick,.help),#hud:has(.panel:not([hidden])) #teamNav{display:none!important}
 #hud #teamNav{position:absolute;bottom:var(--pad);left:50%;transform:translateX(-50%);background:rgba(26,27,30,.94);color:white;border-radius:22px;display:flex;align-items:center;gap:14px;padding:11px 14px;max-width:95vw;width:max-content;box-shadow:0 5px 22px #0004}
 #teamNav div{display:grid;gap:3px;min-width:222px;text-align:center;font-size:14px}
@@ -690,6 +678,98 @@ html[dir=rtl] #teamNav .circle svg{transform:scaleX(-1)}
  #begin .secondary button{height:35px}
 }
 @media(max-width:900px){#begin .secondary button[data-shop]{white-space:normal;line-height:1.12}}
+/* The opening is independent of WebGL, including the retry path. */
+.starting :is(#intro,#hud){visibility:hidden}
+#startup{
+  --inset:clamp(26px,6.5vw,150px);
+  --accent:#ff3839;
+  position:fixed;inset:0;z-index:20;
+  color:#fff;background:#0b141e;
+  isolation:isolate;overflow:hidden;
+  display:grid;grid-template-rows:auto 1fr auto;
+  padding:max(6svh,env(safe-area-inset-top)) var(--inset) max(7svh,env(safe-area-inset-bottom));
+  text-align:start;transition:opacity .58s ease;
+}
+#startup.leaving{opacity:0;pointer-events:none}
+#startup .aerial{
+  position:absolute;inset:0;z-index:-3;width:100%;height:100%;object-fit:cover;
+  object-position:64% 48%;filter:contrast(1.14) saturate(1.06);
+  animation:flyover 26s ease-in-out alternate infinite;
+  transform-origin:65% 45%;
+}
+@keyframes flyover{from{transform:scale(1.01)}to{transform:scale(1.105)}}
+#startup::before,#startup::after{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none}
+#startup::before{
+  background:linear-gradient(90deg,#060e1af2 0%,#091423c7 24%,#08172b52 57%,#101d321a 86%),
+             linear-gradient(0deg,#050e1bfc 0%,#081523ba 16%,transparent 52%,#0a1b3014 75%,#10182c7a);
+}
+#startup::after{
+  background:radial-gradient(ellipse 40% 30% at 82% 19%,#ffb05b55,transparent 88%);
+  mix-blend-mode:screen;
+}
+#startup .mast{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#startup .identity{display:flex;align-items:center;gap:clamp(14px,1.5vw,30px)}
+#startup .identity img{width:clamp(85px,min(8.5vw,15svh),146px);height:auto;padding:10px 12px;background:#fff;border-radius:9px;box-shadow:0 5px 34px #03091440}
+#startup .company{font-size:clamp(14px,1.19vw,23px);line-height:1.36;max-width:13em;font-weight:600;letter-spacing:-.015em}
+#startup .place{display:flex;align-items:center;gap:.56em;font-size:clamp(14px,1.12vw,21px);font-weight:550;text-shadow:0 1px 10px #041320ad}
+#startup .place svg{width:1.24em;height:1.24em}
+#startup .opening-title{align-self:center;margin-bottom:1svh}
+#startup .eyebrow{font-size:clamp(12px,1vw,20px);line-height:1.6;letter-spacing:.22em;text-transform:uppercase;font-weight:670;display:flex;align-items:center;gap:1.12em}
+#startup .eyebrow::before{content:'';width:3em;height:3px;background:var(--accent)}
+#startup h2{font-size:clamp(62px,min(7.75vw,14.4svh),164px);font-weight:720;letter-spacing:-.048em;line-height:1.06;margin:.18em 0 0;text-shadow:0 3px 32px #0002}
+#startup h2::after{content:'';display:inline-block;width:.115em;height:.115em;border-radius:50%;background:var(--accent);margin-inline-start:.046em}
+#startup .meter{padding-top:clamp(38px,6vh,75px)}
+#startup .track{height:4px;border-radius:4px;background:#d8e3ef45;position:relative}
+#startup .loadFill{background:var(--accent);border-radius:4px;height:100%;box-shadow:0 0 17px #ff323456;transform-origin:left;transform:scaleX(0)}
+#startup .vehicle{
+  width:clamp(164px,18.7vw,340px);position:absolute;bottom:100%;left:0;
+  aspect-ratio:821/220;container-type:inline-size;pointer-events:none;
+}
+#startup .vehicle::before{content:'';position:absolute;inset:92% 2% -3%;background:radial-gradient(ellipse,#03050aec,transparent 72%)}
+#startup .rig{position:absolute;inset:0;translate:0 5.6%;rotate:-.41deg;filter:drop-shadow(0 2px 3px #0009)}
+#startup .rig img{display:block;width:100%;height:100%}
+#startup .door{position:absolute;translate:-50% -50%;transform:skewY(.4deg);color:white;font:850 1.86cqw/1 Inter,Arial,sans-serif;letter-spacing:-.025em}
+#startup .door::after{content:"RECAFCO"}
+#startup .wheel{position:absolute;translate:-50% -50%;width:4.385%;aspect-ratio:1;transform:scaleX(.9563)}
+#startup .wheel i{display:block;width:100%;height:100%;background:url('./artwork/rim.webp?inline') center/contain no-repeat}
+#startup .beacon,#startup .lamp{position:absolute;translate:-50% -50%;aspect-ratio:1;border-radius:50%}
+#startup .beacon{width:1.15%;background:#ffbd4c;box-shadow:0 0 2px #ffe7ab,0 0 6px 2px #ff8514;animation:beacon 1.8s ease-in-out infinite}
+#startup .lamp{width:.9%;background:#fffbd8;box-shadow:0 0 5px 1px #ffe9c588}
+@keyframes beacon{0%,28%,100%{opacity:.22}12%{opacity:1}}
+#startup .meter-text{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding-top:clamp(14px,1.35vw,26px)}
+#startup #msg{position:static;transform:none;margin:0;max-width:42em;font-size:clamp(14px,1.2vw,23px);font-weight:510;line-height:1.45;letter-spacing:.001em;color:#f0f5fc}
+#startup .amount{font-size:clamp(20px,1.8vw,36px);font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.035em;font-weight:680;direction:ltr}
+#startup #retry{margin-top:14px;background:var(--brand-red);color:white}
+#startup.failed .amount{display:none}
+#startup.failed .meter{padding-top:8px}
+html[dir=rtl] #startup .door,html[dir=rtl] #startup .track,html[dir=rtl] #startup::before,html[dir=rtl] #startup::after{transform:scaleX(-1)}
+html[dir=rtl] #startup :is(.eyebrow,h2,.company){letter-spacing:0}
+html[dir=rtl] #startup h2{line-height:1.4}
+@media(max-width:700px){
+  #startup{--inset:6vw;padding-block:6svh 7svh}
+  #startup .identity img{width:78px;padding:7px 8px}
+  #startup .company{display:none}
+  #startup .place{font-size:13px}
+  #startup .aerial{object-position:66% center}
+  #startup .opening-title{margin-bottom:6svh}
+  #startup h2{font-size:10vw}
+  html[lang=en] #startup h2{font-size:min(9.35vw,14svh)}
+  #startup .vehicle{width:clamp(132px,39vw,196px)}
+  #startup .eyebrow{font-size:11px}
+  #startup .track{height:3px}
+}
+@media(max-height:500px){
+  #startup{padding-block:5svh;--inset:5vw}
+  #startup .identity img{width:65px;padding:6px}
+  #startup .company{font-size:12px}
+  #startup h2{font-size:min(9.35vw,14svh)}
+  #startup .meter-text{padding-top:9px}
+  #startup .vehicle{width:clamp(112px,18vw,166px)}
+  #startup .opening-title{margin-bottom:0}
+}
+@media(prefers-reduced-motion:reduce){
+  #startup,#startup *{transition:none!important;animation:none!important}
+}
 </style>
 </head>
 <body>
@@ -801,5 +881,33 @@ html[dir=rtl] #teamNav .circle svg{transform:scaleX(-1)}
 <p><b>Keyboard shortcuts</b><br>M opens the map. P shows places visited. Esc opens or closes the menu or closes a window.</p>
 <small>The factory layout and work steps are examples.</small>
 </dialog>
-<div id="startup"><div class="track"></div><div id="msg" role="status">Loading the factory…</div><button class="primary" hidden id="retry" onclick="location.reload()">Try again</button></div>
+<div id="startup">
+ <img class="aerial" fetchpriority="high" src="./artwork/yard-sunset.jpg" alt="">
+ <div class="mast">
+  <div class="identity"><img src="./assets/logo.svg" alt="RECAFCO · ريكافكو · Since 1976" width="87" height="70"><span class="company">Real Estate Construction &amp; Fabrication Co.</span></div>
+  <div class="place"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5.3-8 12-8 12S4 15.3 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/></svg>Mina Abdullah, Kuwait</div>
+ </div>
+ <div class="opening-title"><div class="eyebrow">Interactive 3D</div><h2>EXPLORE RECAFCO</h2></div>
+ <div class="meter">
+  <div class="track" role="progressbar" aria-labelledby="msg" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+   <div class="loadFill"></div>
+   <div class="vehicle" aria-hidden="true">
+    <div class="rig">
+     <img src="./artwork/flatbed.webp?inline" width="821" height="220" fetchpriority="high" alt="">
+     <span class="door" style="left:86.8858%;top:53.4226%"></span>
+     <span class="beacon" style="left:82.2653%;top:7.7374%"></span>
+     <span class="lamp" style="left:94.789%;top:73.3375%"></span>
+     <i class="wheel" style="left:8.5203%;top:80.9397%"><i></i></i>
+     <i class="wheel" style="left:15.8004%;top:81.1354%"><i></i></i>
+     <i class="wheel" style="left:23.0804%;top:81.3311%"><i></i></i>
+     <i class="wheel" style="left:62.2178%;top:82.3831%"><i></i></i>
+     <i class="wheel" style="left:69.5561%;top:82.5804%"><i></i></i>
+     <i class="wheel" style="left:85.6887%;top:83.014%"><i></i></i>
+    </div>
+   </div>
+  </div>
+  <div class="meter-text"><div id="msg" role="status">Loading the factory…</div><span class="amount" aria-hidden="true">0%</span></div>
+  <button class="primary" hidden id="retry" onclick="location.reload()">Try again</button>
+ </div>
+</div>
 <script type="module" src="./src/main.ts"></script></body></html>

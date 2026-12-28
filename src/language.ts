@@ -8,6 +8,18 @@ declare global {
 }
 export const siteLanguage = (() => {
   const arabic = {
+    'Interactive 3D': 'تجربة تفاعلية ثلاثية الأبعاد',
+    'Starting the 3D engine…': 'جارٍ تشغيل المحرك ثلاثي الأبعاد…',
+    'Building the factories…': 'جارٍ إعداد مباني المصانع…',
+    'Loading equipment…': 'جارٍ تحميل المعدات…',
+    'Preparing machinery…': 'جارٍ تجهيز الآلات…',
+    'Setting up the cranes…': 'جارٍ إعداد الرافعات…',
+    'Preparing production lines…': 'جارٍ تجهيز خطوط الإنتاج…',
+    'Building the offices…': 'جارٍ إعداد المكاتب…',
+    'Preparing the main gate…': 'جارٍ تجهيز البوابة الرئيسية…',
+    'Positioning workers and vehicles…': 'جارٍ توزيع العمال والمركبات…',
+    'Applying Kuwait time and lighting…': 'جارٍ ضبط الإضاءة حسب توقيت الكويت…',
+    'Ready to explore': 'الجولة جاهزة',
     'See the workers': 'فريق العمل',
     'Next worker': 'العامل التالي',
     'Previous worker': 'العامل السابق',
@@ -641,7 +653,7 @@ export const siteLanguage = (() => {
       if (
         !node.parentElement ||
         !node.nodeValue?.trim() ||
-        node.parentElement.closest('script,style,svg,.language,#msg') ||
+        node.parentElement.closest('script,style,svg,.language,#msg,#startup .amount') ||
         bindings.get(node.parentElement)?.has('')
       )
         continue
